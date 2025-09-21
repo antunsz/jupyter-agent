@@ -1,0 +1,10 @@
+# Python ignores
+__pycache__/
+
+# env
+venv/
+.env
+
+# tmp
+tmp/
+

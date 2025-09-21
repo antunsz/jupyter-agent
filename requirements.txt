@@ -1,0 +1,12 @@
+gradio
+nbformat
+nbconvert
+huggingface_hub
+transformers
+traitlets
+openai
+litellm
+python-dotenv
+matplotlib
+jupyter
+ipykernel
