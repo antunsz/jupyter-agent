@@ -1,10 +1,15 @@
 # Python ignores
 __pycache__/
+*.py[cod]
+*$py.class
 
 # env
 venv/
 .env
 
 # tmp
+user_data/
 tmp/
 
+# Generation
+.cursor/

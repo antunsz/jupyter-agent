@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 from dataclasses import dataclass
 from enum import Enum
 import litellm
+from litellm import get_valid_models
 
 # Load environment variables
 from dotenv import load_dotenv
@@ -273,6 +274,52 @@ class ConfigManager:
         if not config.requires_api_key:
             return True
         return provider in self.api_keys
+    
+    def get_dynamic_models(self, provider: AIProvider) -> List[str]:
+        """Get models dynamically from litellm for a specific provider"""
+        try:
+            config = PROVIDER_CONFIGS[provider]
+            provider_name = config.name
+            
+            # Get valid models for the provider
+            if provider == AIProvider.OLLAMA:
+                # Ollama might need special handling as it's local
+                return config.models  # Fall back to static list for now
+            
+            # Use litellm to get valid models
+            valid_models = get_valid_models(
+                check_provider_endpoint=True, 
+                custom_llm_provider=provider_name
+            )
+            
+            if valid_models and len(valid_models) > 0:
+                return valid_models
+            else:
+                # Fall back to static configuration if no models found
+                return config.models
+                
+        except Exception as e:
+            print(f"Error fetching models for {provider.value}: {e}")
+            # Fall back to static configuration on error
+            return PROVIDER_CONFIGS[provider].models
+    
+    def get_all_models_for_provider(self, provider: AIProvider) -> List[str]:
+        """Get all available models for a provider (combines static and dynamic)"""
+        static_models = self.get_provider_models(provider)
+        
+        # Try to get dynamic models if provider is configured
+        if self.is_provider_configured(provider):
+            try:
+                dynamic_models = self.get_dynamic_models(provider)
+                # Combine and deduplicate models
+                all_models = list(set(static_models + dynamic_models))
+                # Sort to maintain consistent order
+                return sorted(all_models)
+            except Exception:
+                # Fall back to static models on any error
+                pass
+        
+        return static_models
 
 # Global configuration instance
 config_manager = ConfigManager()
