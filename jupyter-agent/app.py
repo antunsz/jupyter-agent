@@ -1,4 +1,9 @@
 import os
+
+# Configure LiteLLM before import to prevent startup validation
+os.environ["LITELLM_LOG"] = "ERROR"
+os.environ["LITELLM_DROP_PARAMS"] = "true"
+
 import gradio as gr
 from gradio.utils import get_space
 from huggingface_hub import InferenceClient
@@ -11,7 +16,7 @@ import litellm
 from huggingface_hub import HfApi, HfFolder
 from jupyter_handler import JupyterNotebook
 from config import config_manager, AIProvider, PROVIDER_CONFIGS
-from user_manager import user_manager
+from user_manager import get_user_manager
 
 if not get_space():
     try:
@@ -23,6 +28,9 @@ if not get_space():
 from utils import (
     run_interactive_notebook,
 )
+
+# Initialize user manager
+user_manager = get_user_manager()
 
 # Remove E2B_API_KEY requirement since we're using local execution
 # E2B_API_KEY = os.environ.get("E2B_API_KEY", "")
@@ -81,10 +89,17 @@ def create_workspace(session_token, workspace_name, workspace_description):
     if not workspace_name:
         return "Please enter a workspace name.", [], []
     
-    workspace_id = user_manager.create_workspace(username, workspace_name, workspace_description)
-    workspaces = user_manager.get_user_workspaces(username)
+    workspace_id = user_manager.create_workspace(workspace_name, workspace_description, username)
+    print(f"DEBUG: Created workspace_id: {workspace_id}")  # Debug log
     
-    return f"Workspace '{workspace_name}' created successfully!", format_workspaces_for_cards(workspaces), []
+    workspaces = user_manager.get_user_workspaces(username)
+    print(f"DEBUG: Retrieved workspaces count: {len(workspaces) if workspaces else 0}")  # Debug log
+    print(f"DEBUG: Workspaces data: {workspaces}")  # Debug log
+    
+    formatted_workspaces = format_workspaces_for_cards(workspaces)
+    print(f"DEBUG: Formatted workspaces count: {len(formatted_workspaces) if formatted_workspaces else 0}")  # Debug log
+    
+    return f"Workspace '{workspace_name}' created successfully!", formatted_workspaces, []
 
 def get_user_workspaces(session_token):
     """Get user's workspaces"""
@@ -102,15 +117,28 @@ def format_workspaces_for_cards(workspaces):
     
     formatted = []
     for ws in workspaces:
-        notebook_count = len(ws.get('notebooks', []))
-        formatted.append({
-            'id': ws['id'],
-            'name': ws['name'],
-            'description': ws['description'],
-            'notebook_count': notebook_count,
-            'updated_at': ws['updated_at'][:10],
-            'created_at': ws['created_at'][:10]
-        })
+        # Handle dataclass objects (Workspace)
+        if hasattr(ws, 'id') and hasattr(ws, 'name'):
+            notebook_count = len(getattr(ws, 'notebooks', []))
+            formatted.append({
+                'id': str(ws.id),
+                'name': ws.name,
+                'description': ws.description or '',
+                'notebook_count': notebook_count,
+                'updated_at': str(ws.updated_at)[:10] if ws.updated_at else '',
+                'created_at': str(ws.created_at)[:10] if ws.created_at else ''
+            })
+        # Handle dictionary objects (legacy support)
+        elif isinstance(ws, dict):
+            notebook_count = len(ws.get('notebooks', []))
+            formatted.append({
+                'id': ws['id'],
+                'name': ws['name'],
+                'description': ws['description'],
+                'notebook_count': notebook_count,
+                'updated_at': ws['updated_at'][:10],
+                'created_at': ws['created_at'][:10]
+            })
     
     return formatted
 
@@ -141,31 +169,61 @@ def enter_workspace(session_token, workspace_id):
     if not workspace:
         return "Workspace not found or access denied.", "", "", ""
     
-    notebooks = user_manager.get_workspace_notebooks(workspace_id, username)
+    notebooks = user_manager.get_workspace_notebooks(workspace_id)
     notebooks_html = generate_notebooks_html(notebooks)
     
+    # Handle both dataclass and dictionary workspace objects
+    workspace_name = workspace.name if hasattr(workspace, 'name') else workspace['name']
+    
     return (
-        f"Entered workspace: **{workspace['name']}**",
+        f"Entered workspace: **{workspace_name}**",
         notebooks_html,
-        workspace['name'],
+        workspace_name,
         workspace_id
     )
 
 def create_notebook_in_workspace(session_token, workspace_id, notebook_name):
     """Create a new notebook in the current workspace"""
+    print(f"\n=== CREATE NOTEBOOK FUNCTION CALLED ===")
+    print(f"Session token: {session_token[:16] if session_token else 'None'}...")
+    print(f"Workspace ID: '{workspace_id}' (type: {type(workspace_id)})")
+    print(f"Notebook name: '{notebook_name}'")
+    print(f"========================================\n")
+    
     is_valid, username = validate_session(session_token)
     if not is_valid:
+        print(f"DEBUG: Session validation failed")
         return "Session expired. Please login again.", ""
     
     if not notebook_name:
+        print(f"DEBUG: Empty notebook name")
         return "Please enter a notebook name.", ""
     
-    notebook_id = user_manager.create_notebook(workspace_id, username, notebook_name)
+    # Debug logging
+    print(f"DEBUG: create_notebook_in_workspace called")
+    print(f"DEBUG: notebook_name='{notebook_name}', workspace_id='{workspace_id}' (type: {type(workspace_id)}), username='{username}'")
+    
+    # Validate workspace_id is not empty
+    if not workspace_id or workspace_id.strip() == "":
+        print(f"DEBUG: Empty workspace_id detected: '{workspace_id}'")
+        return "Error: No workspace selected. Please select a workspace first.", ""
+    
+    # Create file path for the notebook
+    file_path = f"workspaces/{workspace_id}/{notebook_name}.ipynb"
+    print(f"DEBUG: Calling user_manager.create_notebook with file_path='{file_path}'")
+    
+    notebook_id = user_manager.create_notebook(notebook_name, workspace_id, file_path)
+    print(f"DEBUG: user_manager.create_notebook returned: '{notebook_id}' (type: {type(notebook_id)})")
+    
     if notebook_id:
-        notebooks = user_manager.get_workspace_notebooks(workspace_id, username)
+        print(f"DEBUG: Notebook creation successful, getting workspace notebooks")
+        notebooks = user_manager.get_workspace_notebooks(workspace_id)
+        print(f"DEBUG: Found {len(notebooks) if notebooks else 0} notebooks in workspace")
         notebooks_html = generate_notebooks_html(notebooks)
+        print(f"DEBUG: Generated notebooks HTML, length: {len(notebooks_html)}")
         return f"Notebook '{notebook_name}' created successfully!", notebooks_html
     else:
+        print(f"DEBUG: Notebook creation failed, notebook_id was: {notebook_id}")
         return "Failed to create notebook. Please check workspace access.", ""
 
 def delete_notebook(session_token, workspace_id, notebook_id):
@@ -174,27 +232,35 @@ def delete_notebook(session_token, workspace_id, notebook_id):
     if not is_valid:
         return "Session expired. Please login again.", ""
     
-    if user_manager.delete_notebook(notebook_id, workspace_id, username):
-        notebooks = user_manager.get_workspace_notebooks(workspace_id, username)
+    if user_manager.delete_notebook(notebook_id):
+        notebooks = user_manager.get_workspace_notebooks(workspace_id)
         notebooks_html = generate_notebooks_html(notebooks)
         return "Notebook deleted successfully!", notebooks_html
     else:
         return "Failed to delete notebook.", ""
 
 def open_notebook(session_token, workspace_id, notebook_id):
-    """Open a notebook by navigating to AI Agent page"""
+    """Open a notebook by navigating to AI Agent page (DB-backed)."""
     is_valid, username = validate_session(session_token)
     if not is_valid:
         return "Session expired. Please login again.", gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), "", "", ""
-    
-    # Get notebook details for context
-    notebooks_data = user_manager._load_data(user_manager.notebooks_file)
-    if notebook_id in notebooks_data:
-        notebook = notebooks_data[notebook_id]
-        notebook_name = notebook['name']
-        created_date = notebook['created_at'][:10] if notebook.get('created_at') else 'Unknown'
-        updated_date = notebook['updated_at'][:10] if notebook.get('updated_at') else 'Unknown'
-        
+
+    try:
+        # Load notebook from DB
+        nb = user_manager.get_notebook(notebook_id)
+        if not nb:
+            return "Notebook not found.", gr.update(visible=True), gr.update(visible=True), gr.update(visible=False), "", "", ""
+
+        # Optionally update last accessed timestamp
+        try:
+            user_manager.update_notebook_access(notebook_id)
+        except Exception:
+            pass
+
+        notebook_name = nb.name
+        created_date = (nb.created_at[:10] if getattr(nb, 'created_at', None) else 'Unknown')
+        updated_date = (nb.updated_at[:10] if getattr(nb, 'updated_at', None) else 'Unknown')
+
         # Create context display for the notebook
         notebook_context = f"""
         <div class="notebook-context-card">
@@ -212,16 +278,32 @@ def open_notebook(session_token, workspace_id, notebook_id):
             </div>
         </div>
         """
-        
-        # Create a contextual prompt for the AI
-        contextual_prompt = f"I'm working on a notebook called '{notebook_name}'. Please help me with data analysis, visualization, and code execution for this project."
-        
+
+        contextual_prompt = (
+            f"I'm working on a notebook called '{notebook_name}'. Please help me with data analysis, visualization, and code execution for this project."
+        )
+
         message = f"✅ Opened notebook: **{notebook_name}**"
-        
-        # Return navigation updates: hide dashboard, hide workspace_detail, show ai_agent_page
-        return message, gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), notebook_context, contextual_prompt, notebook_name
-    else:
-        return "Notebook not found.", gr.update(visible=True), gr.update(visible=True), gr.update(visible=False), "", "", ""
+        # Hide dashboard, hide workspace_detail, show ai_agent_page
+        return (
+            message,
+            gr.update(visible=False),
+            gr.update(visible=False),
+            gr.update(visible=True),
+            notebook_context,
+            contextual_prompt,
+            notebook_name,
+        )
+    except Exception as e:
+        return (
+            f"Error opening notebook: {str(e)}",
+            gr.update(visible=True),
+            gr.update(visible=True),
+            gr.update(visible=False),
+            "",
+            "",
+            "",
+        )
 
 def back_to_notebooks(session_token):
     """Navigate back from AI Agent page to notebooks page"""
@@ -242,7 +324,7 @@ def delete_workspace(session_token, workspace_id):
         return "Please select a workspace to delete.", []
     
     workspace = user_manager.get_workspace(workspace_id, username)
-    if workspace and user_manager.delete_workspace(workspace_id, username):
+    if workspace and user_manager.delete_workspace(workspace_id):
         updated_workspaces = user_manager.get_user_workspaces(username)
         return f"Workspace '{workspace['name']}' deleted successfully!", format_workspaces_for_cards(updated_workspaces)
     else:
@@ -250,7 +332,11 @@ def delete_workspace(session_token, workspace_id):
 
 def generate_notebooks_html(notebooks):
     """Generate HTML for notebook list display"""
+    print(f"DEBUG: generate_notebooks_html called with {len(notebooks) if notebooks else 0} notebooks")
+    print(f"DEBUG: notebooks type: {type(notebooks)}, content: {notebooks}")
+    
     if not notebooks:
+        print(f"DEBUG: No notebooks found, returning empty state HTML")
         return '''
         <div style="text-align: center; padding: 40px; color: #666;">
             <div style="font-size: 48px; margin-bottom: 16px;">📝</div>
@@ -261,46 +347,84 @@ def generate_notebooks_html(notebooks):
     
     notebooks_html = '<div style="display: flex; flex-direction: column; gap: 12px;">'
     
-    for notebook in notebooks:
-        # Format the date
-        created_date = notebook['created_at'][:10] if notebook.get('created_at') else 'Unknown'
-        updated_date = notebook['updated_at'][:10] if notebook.get('updated_at') else 'Unknown'
+    for i, notebook in enumerate(notebooks):
+        print(f"DEBUG: Processing notebook {i}: type={type(notebook)}, content={notebook}")
         
-        notebooks_html += f'''
-        <div class="notebook-item" style="background: white; border: 1px solid #e1e5e9; border-radius: 12px; padding: 16px; transition: all 0.2s ease;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <h4 style="margin: 0 0 8px 0; color: #333; font-size: 16px;">📓 {notebook['name']}</h4>
-                    <div style="font-size: 12px; color: #666;">
-                        <span>Created: {created_date}</span> • 
-                        <span>Updated: {updated_date}</span>
+        try:
+            # Handle both dataclass and dictionary notebook objects
+            if hasattr(notebook, 'name'):  # Dataclass object
+                notebook_name = notebook.name
+                notebook_id = notebook.id
+                created_at = notebook.created_at
+                updated_at = notebook.updated_at
+            else:  # Dictionary object
+                notebook_name = notebook['name']
+                notebook_id = notebook['id']
+                created_at = notebook.get('created_at', '')
+                updated_at = notebook.get('updated_at', '')
+            
+            # Format the date
+            created_date = created_at[:10] if created_at else 'Unknown'
+            updated_date = updated_at[:10] if updated_at else 'Unknown'
+            
+            print(f"DEBUG: Formatted notebook - name='{notebook_name}', id='{notebook_id}', created='{created_date}', updated='{updated_date}'")
+            
+            notebooks_html += f'''
+            <div class="notebook-item" style="background: white; border: 1px solid #e1e5e9; border-radius: 12px; padding: 16px; transition: all 0.2s ease;">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                        <h4 style="margin: 0 0 8px 0; color: #333; font-size: 16px;">📓 {notebook_name}</h4>
+                        <div style="font-size: 12px; color: #666;">
+                            <span>Created: {created_date}</span> • 
+                            <span>Updated: {updated_date}</span>
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 8px;">
+                        <button class="notebook-btn open-btn" data-notebook-id="{notebook_id}" data-action="open" style="background: #667eea; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
+                            Open
+                        </button>
+                        <button class="notebook-btn delete-btn" data-notebook-id="{notebook_id}" data-action="delete" style="background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
+                            Delete
+                        </button>
                     </div>
                 </div>
-                <div style="display: flex; gap: 8px;">
-                    <button class="notebook-btn open-btn" data-notebook-id="{notebook['id']}" data-action="open" style="background: #667eea; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
-                        Open
-                    </button>
-                    <button class="notebook-btn delete-btn" data-notebook-id="{notebook['id']}" data-action="delete" style="background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
-                        Delete
-                    </button>
-                </div>
             </div>
-        </div>
-        '''
+            '''
+            
+        except Exception as e:
+            print(f"DEBUG: Error processing notebook {i}: {e}")
+            print(f"DEBUG: Notebook object: {notebook}")
     
     notebooks_html += '</div>'
+    print(f"DEBUG: Final HTML length: {len(notebooks_html)}")
     return notebooks_html
 DEFAULT_MAX_TOKENS = 512
 SANDBOXES = {}
 SANDBOX_TIMEOUT = 300
-TMP_DIR = './tmp/'
+TMP_DIR = os.path.abspath(os.getenv('TMP_DIR', './tmp/')) + '/'
 init_notebook = JupyterNotebook()
 
 if not os.path.exists(TMP_DIR):
-    os.makedirs(TMP_DIR)
+    try:
+        os.makedirs(TMP_DIR, mode=0o755, exist_ok=True)
+    except Exception as e:
+        print(f"Warning: Could not create TMP_DIR {TMP_DIR}: {e}")
 
-with open(TMP_DIR+"jupyter-agent.ipynb", 'w', encoding='utf-8') as f:
-    json.dump(JupyterNotebook().data, f, indent=2)
+# Create default notebook file with proper error handling
+try:
+    notebook_path = os.path.join(TMP_DIR, "jupyter-agent.ipynb")
+    with open(notebook_path, 'w', encoding='utf-8') as f:
+        json.dump(JupyterNotebook().data, f, indent=2)
+except PermissionError:
+    print(f"Warning: Could not create default notebook at {notebook_path}. Will create when needed.")
+except Exception as e:
+    print(f"Warning: Error creating default notebook: {e}")
+
+# Ensure tmp directory has correct permissions
+try:
+    os.chmod(TMP_DIR, 0o755)
+except Exception as e:
+    print(f"Warning: Could not chmod TMP_DIR {TMP_DIR}: {e}")
 
 with open("ds-system-prompt.txt", "r") as f:
     DEFAULT_SYSTEM_PROMPT = f.read()
@@ -367,47 +491,56 @@ def execute_jupyter_agent(
     # Update configuration based on user inputs
     try:
         provider = AIProvider(provider_selection)
-        
-        # Get session info to load user credential
-        session_token = request.session_hash  # Gradio session
-        # We need to get the actual user session token from somewhere...
-        # For now, let's try to load credential if provided
-        
+
+        # If a credential was selected, load it from DB and set api key/base url
         if credential_id:
-            # Try to find credential by ID (we'll need to iterate through users)
-            # This is a simplified approach - in production you'd want better user session management
-            credential = None
             try:
-                # Load all credentials and find the one with matching ID
-                credentials_data = user_manager._load_data(user_manager.credentials_file)
-                for username, user_creds in credentials_data.items():
-                    if credential_id in user_creds:
-                        credential = user_creds[credential_id]
-                        break
-                
-                if credential:
-                    # Set API key and base URL from credential
-                    config_manager.set_api_key(provider, credential['api_key'])
-                    if credential.get('base_url'):
-                        config_manager.set_base_url(provider, credential['base_url'])
+                cred = user_manager.get_user_credential_by_id(credential_id)
+                if cred is not None:
+                    # cred may be dataclass or dict
+                    api_key = getattr(cred, 'api_key', None) if hasattr(cred, 'api_key') else (cred.get('api_key') if isinstance(cred, dict) else None)
+                    base_url = getattr(cred, 'base_url', None) if hasattr(cred, 'base_url') else (cred.get('base_url') if isinstance(cred, dict) else None)
+                    if api_key:
+                        config_manager.set_api_key(provider, api_key)
+                    if base_url:
+                        config_manager.set_base_url(provider, base_url)
             except Exception as e:
-                print(f"Error loading credential: {e}")
-        
-        # Set current provider and model
+                print(f"Error loading credential from DB: {e}")
+
+        # Set current provider and model (validates availability and model list)
         config_manager.set_current_provider(provider, model_selection)
-        
+
     except Exception as e:
         error_msg = f"Configuration error: {str(e)}"
         yield init_notebook.render(), message_history, TMP_DIR+"jupyter-agent.ipynb", error_msg
         return
 
-    if request.session_hash not in SANDBOXES:
-        SANDBOXES[request.session_hash] = create_sandbox()
-    sbx = SANDBOXES[request.session_hash]
+    # Determine a per-session working directory for sandbox and outputs
+    session_tmp_dir = os.path.join(TMP_DIR, request.session_hash)
+    try:
+        os.makedirs(session_tmp_dir, exist_ok=True)
+    except PermissionError:
+        # Fallback to /tmp inside container
+        fallback_root = os.path.abspath('/tmp/jupyter-agent')
+        try:
+            os.makedirs(fallback_root, exist_ok=True)
+            os.chmod(fallback_root, 0o777)
+        except Exception:
+            pass
+        session_tmp_dir = os.path.join(fallback_root, request.session_hash)
+        os.makedirs(session_tmp_dir, exist_ok=True)
 
-    save_dir = os.path.join(TMP_DIR, request.session_hash)
-    os.makedirs(save_dir, exist_ok=True)
-    save_dir = os.path.join(save_dir, 'jupyter-agent.ipynb')
+    if request.session_hash not in SANDBOXES:
+        SANDBOXES[request.session_hash] = create_sandbox(session_tmp_dir)
+    sbx = SANDBOXES[request.session_hash]
+    # Ensure sandbox writes into the per-session directory (override if needed)
+    try:
+        sbx.files.working_dir = session_tmp_dir
+        os.makedirs(sbx.files.working_dir, exist_ok=True)
+    except Exception as e:
+        print(f"Warning: could not set sandbox working_dir to {session_tmp_dir}: {e}")
+
+    save_dir = os.path.join(session_tmp_dir, 'jupyter-agent.ipynb')
 
     with open(save_dir, 'w', encoding='utf-8') as f:
         json.dump(init_notebook.data, f, indent=2)
@@ -421,9 +554,15 @@ def execute_jupyter_agent(
         for filepath in files:
             filpath = Path(filepath)
             with open(filepath, "rb") as file:
-                print(f"uploading {filepath}...")
-                sbx.files.write(filpath.name, file)
+                print(f"uploading {filepath} to {sbx.files.working_dir}...")
+                written_path = sbx.files.write(filpath.name, file)
+                print(f"file written to: {written_path}")
                 filenames.append(filpath.name)
+        
+        # Set working directory in kernel namespace so code can access files
+        if filenames:
+            print(f"Setting working directory in kernel to: {sbx.files.working_dir}")
+            sbx.kernel.set_working_directory(sbx.files.working_dir)
 
     sytem_prompt = DEFAULT_SYSTEM_PROMPT
     # Initialize message_history if it doesn't exist
@@ -822,13 +961,18 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                             notebooks_list = gr.HTML("")
                         
                         with gr.Column(scale=1):
-                            gr.Markdown("### Create New Notebook")
-                            new_notebook_name = gr.Textbox(
-                                label="Notebook Name", 
-                                placeholder="My Analysis Notebook"
-                            )
-                            create_notebook_btn = gr.Button("📝 Create Notebook", variant="primary")
-                            notebook_message = gr.Markdown("")
+                            with gr.Group(elem_classes=["create-notebook-section"]):
+                                gr.Markdown("### Create New Notebook")
+                                new_notebook_name = gr.Textbox(
+                                    label="Notebook Name", 
+                                    placeholder="My Analysis Notebook"
+                                )
+                                create_notebook_btn = gr.Button("📝 Create Notebook", variant="primary")
+                                notebook_message = gr.Markdown("")
+                                                            
+                                # Temporary debug button
+                                debug_btn = gr.Button("🔍 Debug State", variant="secondary", size="sm")
+                                debug_output = gr.Markdown("")
                 
                 
         # AI Agent Page (peer level with workspace_detail)
@@ -847,9 +991,12 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                         value=AIProvider.OPENAI.value,
                         label="AI Provider"
                     )
+                    # Pre-populate models based on provider configuration
+                    _initial_models = config_manager.get_all_models_for_provider(AIProvider.OPENAI)
+                    _initial_model_value = _initial_models[0] if _initial_models else None
                     model_dropdown = gr.Dropdown(
-                        choices=["gpt-4o-mini"],
-                        value="gpt-4o-mini",
+                        choices=_initial_models,
+                        value=_initial_model_value,
                         label="Model",
                         interactive=True
                     )
@@ -967,7 +1114,11 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     
     # Helper function to generate workspace cards HTML
     def generate_workspace_cards_html(workspaces):
+        print(f"DEBUG: generate_workspace_cards_html called with {len(workspaces) if workspaces else 0} workspaces")  # Debug log
+        print(f"DEBUG: workspaces data: {workspaces}")  # Debug log
+        
         if not workspaces:
+            print("DEBUG: No workspaces found, showing create first workspace card")  # Debug log
             return '''
             <div class="workspace-grid">
                 <div class="workspace-card create-workspace-card" data-action="create">
@@ -977,6 +1128,8 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 </div>
             </div>
             '''
+        
+        print(f"DEBUG: Found {len(workspaces)} workspaces, generating cards")  # Debug log
         
         cards_html = '<div class="workspace-grid">'
         
@@ -1097,8 +1250,14 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         )
     
     def handle_create_workspace(token, name, description):
+        print(f"DEBUG: handle_create_workspace called with name='{name}', description='{description}'")  # Debug log
+        
         message, workspaces, _ = create_workspace(token, name, description)
+        print(f"DEBUG: create_workspace returned: message='{message}', workspaces_count={len(workspaces) if workspaces else 0}")  # Debug log
+        
         cards_html = generate_workspace_cards_html(workspaces)
+        print(f"DEBUG: generate_workspace_cards_html returned HTML length: {len(cards_html)}")  # Debug log
+        
         return (
             gr.update(visible=True),   # Show dashboard
             gr.update(visible=False),  # Hide workspace detail
@@ -1276,6 +1435,31 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         outputs=[notebook_message, notebooks_list]
     )
     
+    # Test function to check current state
+    def debug_current_state(session_token, current_workspace_id, notebook_name):
+        """Debug function to check current application state"""
+        print(f"\n=== DEBUG CURRENT STATE ===")
+        print(f"Session token: {session_token[:16] if session_token else 'None'}...")
+        print(f"Current workspace ID: '{current_workspace_id}'")
+        print(f"Notebook name: '{notebook_name}'")
+        
+        is_valid, username = validate_session(session_token)
+        print(f"Session valid: {is_valid}, Username: {username}")
+        
+        if current_workspace_id:
+            workspace = user_manager.get_workspace(current_workspace_id, username)
+            print(f"Workspace found: {workspace.name if workspace else 'None'}")
+        
+        print(f"===========================\n")
+        return f"Debug: session_valid={is_valid}, workspace_id='{current_workspace_id}', notebook_name='{notebook_name}'"
+    
+    # Debug button binding
+    debug_btn.click(
+        fn=debug_current_state,
+        inputs=[session_token, current_workspace_id, new_notebook_name],
+        outputs=[debug_output]
+    )
+    
     # Hidden notebook operations
     def handle_open_notebook(token, workspace_id, notebook_id):
         message, dashboard_visibility, workspace_detail_visibility, ai_agent_page_visibility, notebook_context, contextual_prompt, notebook_name = open_notebook(token, workspace_id, notebook_id)
@@ -1310,22 +1494,23 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
 
     clear_btn.click(fn=clear, inputs=[msg_state], outputs=[msg_state, html_output, file])
 
-    def update_model_suggestions(provider):
-        """Update model dropdown based on selected provider"""
+    def update_model_suggestions(provider, session_token):
+        """Update model dropdown based on selected provider and preload credentials if any"""
         if provider in [p.value for p in AIProvider]:
             provider_enum = AIProvider(provider)
-            # Get dynamic models from configuration manager
+            # Get static models only (avoid API calls at startup)
             try:
-                models = config_manager.get_all_models_for_provider(provider_enum)
-                if models:
-                    return gr.update(choices=models, value=models[0])
+                models = config_manager.get_provider_models(provider_enum)
+                model_update = gr.update(choices=models or [], value=(models[0] if models else None))
             except Exception as e:
                 print(f"Error loading models: {e}")
-                # Fall back to static models
-                models = PROVIDER_CONFIGS[provider_enum].models
-                if models:
-                    return gr.update(choices=models, value=models[0])
-        return gr.update(choices=[], value=None)
+                models = ["gpt-4o-mini"]  # Fallback to basic model
+                model_update = gr.update(choices=models or [], value=(models[0] if models else None))
+
+            # Also refresh credential select for this provider
+            cred_update = load_user_credentials_for_provider(session_token, provider)
+            return model_update, cred_update
+        return gr.update(choices=[], value=None), gr.update(choices=[], value=None)
     
     def load_user_credentials_for_provider(session_token, provider):
         """Load user credentials for the selected provider"""
@@ -1338,10 +1523,21 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             if provider_enum:
                 credentials = user_manager.get_user_credentials(username, provider_enum.value)
                 if credentials:
-                    choices = [(f"{cred['name']} {'(Default)' if cred.get('is_default') else ''}", cred['id']) for cred in credentials]
+                    # Handle dataclass or dict
+                    def as_tuple(cred):
+                        if hasattr(cred, 'name'):
+                            label = f"{cred.name} {'(Default)' if getattr(cred, 'is_default', False) else ''}"
+                            return (label, getattr(cred, 'id', None))
+                        else:
+                            return (f"{cred.get('name')} {'(Default)' if cred.get('is_default') else ''}", cred.get('id'))
+                    choices = [as_tuple(cred) for cred in credentials]
                     # Auto-select default credential if available
                     default_cred = user_manager.get_default_credential(username, provider_enum.value)
-                    default_value = default_cred['id'] if default_cred else (credentials[0]['id'] if credentials else None)
+                    if default_cred is not None:
+                        default_value = getattr(default_cred, 'id', None) if hasattr(default_cred, 'id') else default_cred.get('id')
+                    else:
+                        first = credentials[0]
+                        default_value = getattr(first, 'id', None) if hasattr(first, 'id') else first.get('id')
                     return gr.update(choices=choices, value=default_value)
         except Exception as e:
             print(f"Error loading credentials: {e}")
@@ -1383,8 +1579,17 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 credentials_html = generate_credentials_html(session_token)
                 message = f"✅ Credential '{name}' saved successfully!"
                 
+                # Update config manager in-memory so provider becomes available immediately
+                try:
+                    provider_enum = AIProvider(provider)
+                    config_manager.set_api_key(provider_enum, api_key)
+                    if base_url:
+                        config_manager.set_base_url(provider_enum, base_url)
+                except Exception as e:
+                    print(f"Warning: could not set config manager keys: {e}")
+
                 # Clear form fields
-                return message, credentials_html, "", AIProvider.OPENAI.value, "", "", False
+                return message, credentials_html, "", provider, "", "", False
             else:
                 return "❌ Failed to save credential.", "", "", "", "", False, ""
         except Exception as e:
@@ -1393,6 +1598,11 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     def refresh_credential_select_after_save(session_token, current_provider):
         """Refresh the credential select dropdown after saving"""
         return load_user_credentials_for_provider(session_token, current_provider)
+
+    def on_credential_change(credential_id, provider):
+        """No-op hook to allow future reactive side-effects when credential changes"""
+        # We don't fetch secret again here; it's applied at generation time
+        return gr.update()
     
     def generate_credentials_html(session_token):
         """Generate HTML for displaying user credentials"""
@@ -1415,28 +1625,40 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             html = '<div style="display: flex; flex-direction: column; gap: 12px;">'
             
             for cred in all_credentials:
-                provider_name = cred['provider'].title()
-                is_default = cred.get('is_default', False)
+                if hasattr(cred, 'provider'):
+                    provider_name = str(getattr(cred, 'provider', '')).title()
+                    is_default = bool(getattr(cred, 'is_default', False))
+                    name = getattr(cred, 'name', '')
+                    api_key = getattr(cred, 'api_key', '')
+                    created_at = getattr(cred, 'created_at', '')
+                    cred_id = getattr(cred, 'id', '')
+                else:
+                    provider_name = str(cred.get('provider', '')).title()
+                    is_default = bool(cred.get('is_default', False))
+                    name = cred.get('name', '')
+                    api_key = cred.get('api_key', '')
+                    created_at = cred.get('created_at', '')
+                    cred_id = cred.get('id', '')
                 default_badge = '<span style="background: #28a745; color: white; padding: 2px 6px; border-radius: 3px; font-size: 10px; margin-left: 8px;">DEFAULT</span>' if is_default else ''
-                
-                masked_key = f"{cred['api_key'][:8]}..." if len(cred['api_key']) > 8 else "***"
+                masked_key = f"{api_key[:8]}..." if isinstance(api_key, str) and len(api_key) > 8 else "***"
+                created_date = created_at[:10] if isinstance(created_at, str) and len(created_at) >= 10 else ''
                 
                 html += f'''
                 <div class="credential-item" style="background: white; border: 1px solid #e1e5e9; border-radius: 12px; padding: 16px;">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
                         <div>
-                            <h4 style="margin: 0 0 8px 0; color: #333; font-size: 16px;">🔑 {cred['name']}{default_badge}</h4>
+                            <h4 style="margin: 0 0 8px 0; color: #333; font-size: 16px;">🔑 {name}{default_badge}</h4>
                             <div style="font-size: 12px; color: #666;">
                                 <span>Provider: {provider_name}</span> • 
                                 <span>Key: {masked_key}</span> • 
-                                <span>Created: {cred['created_at'][:10]}</span>
+                                <span>Created: {created_date}</span>
                             </div>
                         </div>
                         <div style="display: flex; gap: 8px;">
-                            <button class="cred-btn edit-btn" data-cred-id="{cred['id']}" style="background: #6c757d; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
+                            <button class="cred-btn edit-btn" data-cred-id="{cred_id}" style="background: #6c757d; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
                                 Edit
                             </button>
-                            <button class="cred-btn delete-btn" data-cred-id="{cred['id']}" style="background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
+                            <button class="cred-btn delete-btn" data-cred-id="{cred_id}" style="background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
                                 Delete
                             </button>
                         </div>
@@ -1451,8 +1673,15 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
 
     provider_dropdown.change(
         fn=update_model_suggestions,
-        inputs=[provider_dropdown],
-        outputs=[model_dropdown]
+        inputs=[provider_dropdown, session_token],
+        outputs=[model_dropdown, credential_select]
+    )
+
+    # When credential changes, keep selection (placeholder for future side-effects)
+    credential_select.change(
+        fn=on_credential_change,
+        inputs=[credential_select, provider_dropdown],
+        outputs=[credential_message]
     )
     
     # Update credential dropdown when provider changes
@@ -1492,6 +1721,10 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         fn=load_user_credentials_for_provider,
         inputs=[session_token, provider_dropdown],
         outputs=[credential_select]
+    ).then(
+        fn=update_model_suggestions,
+        inputs=[provider_dropdown, session_token],
+        outputs=[model_dropdown, credential_select]
     )
     
 
@@ -1561,25 +1794,38 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     function setupWorkspaceCardHandlers() {
         // Remove any existing listeners to prevent duplicates
         document.removeEventListener('click', handleWorkspaceCardClick);
-         document.removeEventListener('click', handleNotebookButtonClick);
+        document.removeEventListener('click', handleNotebookButtonClick);
         
-        // Add event listener for workspace card clicks
-        document.addEventListener('click', handleWorkspaceCardClick);
+        // Add event listener for workspace card clicks with more specific targeting
+        document.addEventListener('click', function(event) {
+            // Skip if clicking inside create-notebook-section - let Gradio handle it
+            if (event.target.closest('.create-notebook-section')) {
+                console.log('Click inside create-notebook-section - ignoring for Gradio');
+                return;
+            }
+            handleWorkspaceCardClick(event);
+        });
          
-         // Add event listener for notebook button clicks
-         document.addEventListener('click', handleNotebookButtonClick);
+        // Add event listener for notebook button clicks
+        document.addEventListener('click', handleNotebookButtonClick);
     }
     
     function handleWorkspaceCardClick(event) {
         console.log('Workspace card clicked!', event.target);
         
         // Ignore clicks on hidden buttons and notebook buttons to prevent conflicts
+        // Ignore clicks on specific buttons and inputs to prevent interference with Gradio events
         if (event.target.classList.contains('hidden-workspace-enter-btn') || 
             event.target.id === 'enter_workspace_btn' ||
             event.target.classList.contains('notebook-btn') ||
             event.target.classList.contains('open-btn') ||
-            event.target.classList.contains('delete-btn')) {
-            console.log('Ignoring click on button');
+            event.target.classList.contains('delete-btn') ||
+            event.target.textContent.includes('Create Notebook') ||
+            event.target.textContent.includes('Debug State') ||
+            event.target.closest('button')?.textContent.includes('Create Notebook') ||
+            event.target.closest('button')?.textContent.includes('Debug State') ||
+            event.target.closest('.create-notebook-section')) {
+            console.log('Ignoring click on button or input element - letting Gradio handle it');
             return;
         }
         
@@ -1680,13 +1926,24 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     
     function handleNotebookButtonClick(event) {
         console.log('handleNotebookButtonClick triggered', event.target); // Debug log
-        // Check if clicked on a notebook button
+        
+        // Only handle buttons with notebook-btn class (Open/Delete notebook buttons)
         if (!event.target.classList.contains('notebook-btn')) {
+            console.log('Not a notebook-btn, ignoring');
             return;
         }
         
-        event.stopPropagation(); // Reativado
-        event.preventDefault();  // Reativado
+        // Don't handle the Create Notebook button - let Gradio handle it
+        if (event.target.textContent.includes('Create Notebook') || 
+            event.target.id === 'create_notebook_btn' ||
+            event.target.classList.contains('create-notebook-btn')) {
+            console.log('Create notebook button - letting Gradio handle it');
+            return;
+        }
+        
+        console.log('Processing notebook action button');
+        event.stopPropagation(); 
+        event.preventDefault();  
         
         const notebookId = event.target.getAttribute('data-notebook-id');
         const action = event.target.getAttribute('data-action');
@@ -1872,4 +2129,9 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
 """
     )
 
-demo.launch(ssr_mode=False)
+demo.launch(
+    server_name=os.getenv("GRADIO_SERVER_NAME", "0.0.0.0"),
+    server_port=int(os.getenv("GRADIO_SERVER_PORT", "7860")),
+    ssr_mode=False,
+    share=False
+)

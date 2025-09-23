@@ -1,3 +1,4 @@
+import os
 import nbformat
 from nbformat.v4 import new_notebook, new_markdown_cell, new_code_cell
 from nbconvert import HTMLExporter
@@ -9,6 +10,11 @@ from jupyter_handler import JupyterNotebook
 import json
 import re
 from typing import List, Dict, Any
+
+# Configure LiteLLM before import to prevent startup validation
+os.environ["LITELLM_LOG"] = "ERROR"
+os.environ["LITELLM_DROP_PARAMS"] = "true"
+
 import litellm
 
 

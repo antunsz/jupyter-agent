@@ -101,6 +101,14 @@ from typing import *
 """
             exec(basic_code, self.namespace)
     
+    def set_working_directory(self, working_dir: str):
+        """Set the working directory for code execution"""
+        try:
+            self.namespace['os'].chdir(working_dir)
+            print(f"[DEBUG] Kernel working directory set to: {working_dir}")
+        except Exception as e:
+            print(f"[DEBUG] Failed to set working directory: {e}")
+    
     def execute_code(self, code: str) -> Execution:
         """Execute Python code and return execution results"""
         import threading
@@ -212,12 +220,21 @@ class Files:
     """File handling class for LocalSandbox"""
     
     def __init__(self, working_dir: str = "./tmp"):
-        self.working_dir = working_dir
-        os.makedirs(working_dir, exist_ok=True)
+        # Resolve to absolute tmp from env if provided
+        default_tmp = os.path.abspath(working_dir)
+        self.working_dir = default_tmp
+        try:
+            os.makedirs(self.working_dir, exist_ok=True)
+        except PermissionError:
+            # Fallback to /tmp if volume is not writable
+            self.working_dir = os.path.abspath('/tmp/jupyter-agent')
+            os.makedirs(self.working_dir, exist_ok=True)
     
     def write(self, filename: str, content) -> str:
         """Write content to a file"""
         filepath = os.path.join(self.working_dir, filename)
+        # Ensure parent dir exists
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
         
         # Handle different content types
         if hasattr(content, 'read'):  # File-like object
@@ -266,6 +283,7 @@ class LocalSandbox:
     
     def __init__(self, working_dir: str = "./tmp"):
         self.kernel = LocalJupyterKernel()
+        # Use provided working_dir already resolved by caller
         self.files = Files(working_dir)
         self._is_running = True
     
@@ -304,13 +322,13 @@ def get_sandbox() -> LocalSandbox:
     """Get or create a global sandbox instance"""
     global _global_sandbox
     if _global_sandbox is None:
-        _global_sandbox = LocalSandbox()
+        _global_sandbox = LocalSandbox(os.getenv('TMP_DIR', './tmp'))
     return _global_sandbox
 
 
 def create_sandbox(working_dir: str = "./tmp") -> LocalSandbox:
     """Create a new sandbox instance"""
-    return LocalSandbox(working_dir)
+    return LocalSandbox(os.getenv('TMP_DIR', working_dir))
 
 
 # For testing
