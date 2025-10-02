@@ -1,0 +1,72 @@
+{
+  "app": {
+    "title": "DataLab",
+    "subtitle": "Plataforma de Análisis de Datos con IA",
+    "description": "Transforma tus datos en insights con potente asistencia de IA y gestión colaborativa de espacios de trabajo."
+  },
+  "auth": {
+    "login": {
+      "title": "¡Bienvenido de vuelta!",
+      "subtitle": "Inicia sesión en tu cuenta para continuar",
+      "email_label": "Correo electrónico",
+      "email_placeholder": "Ingresa tu correo",
+      "password_label": "Contraseña",
+      "password_placeholder": "Ingresa tu contraseña",
+      "submit_button": "Iniciar Sesión",
+      "google_login": "Iniciar sesión con Google",
+      "forgot_password": "¿Olvidaste tu contraseña?",
+      "no_account": "¿No tienes cuenta?",
+      "create_account": "Crear cuenta ahora"
+    },
+    "register": {
+      "title": "Crear Cuenta",
+      "subtitle": "Únete a DataLab y comienza a analizar datos con IA",
+      "username_label": "Usuario",
+      "username_placeholder": "Elige un nombre de usuario",
+      "email_label": "Correo electrónico",
+      "email_placeholder": "Ingresa tu correo",
+      "password_label": "Contraseña",
+      "password_placeholder": "Elige una contraseña (mín. 6 caracteres)",
+      "confirm_password_label": "Confirmar Contraseña",
+      "confirm_password_placeholder": "Confirma tu contraseña",
+      "submit_button": "Crear Cuenta",
+      "terms_text": "Al crear una cuenta, aceptas nuestros",
+      "terms_link": "Términos de Servicio",
+      "privacy_link": "Política de Privacidad",
+      "have_account": "¿Ya tienes cuenta?",
+      "sign_in": "Iniciar sesión"
+    }
+  },
+  "dashboard": {
+    "title": "Panel de Control",
+    "workspaces": "Tus Espacios de Trabajo",
+    "refresh": "Actualizar",
+    "new_workspace": "Nuevo Espacio",
+    "new_workspace_desc": "Crear un nuevo espacio de trabajo para tus proyectos"
+  },
+  "workspace": {
+    "create_first": "Crea Tu Primer Espacio de Trabajo",
+    "create_first_desc": "Comienza creando un espacio de trabajo para tus proyectos",
+    "new_workspace": "Nuevo Espacio de Trabajo",
+    "new_workspace_desc": "Crear un nuevo espacio de trabajo",
+    "notebooks": "Notebooks en este espacio de trabajo",
+    "create_notebook": "Crear Nuevo Notebook",
+    "notebook_name": "Nombre del Notebook",
+    "notebook_placeholder": "Mi Análisis de Datos",
+    "change_color": "Cambiar Color",
+    "color_updated": "¡Color del espacio de trabajo actualizado correctamente!"
+  },
+  "common": {
+    "cancel": "Cancelar",
+    "save": "Guardar",
+    "delete": "Eliminar",
+    "edit": "Editar",
+    "close": "Cerrar",
+    "back": "Atrás",
+    "next": "Siguiente",
+    "loading": "Cargando...",
+    "success": "Éxito",
+    "error": "Error",
+    "warning": "Advertencia"
+  }
+}

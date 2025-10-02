@@ -76,6 +76,7 @@ class Workspace(Base):
     id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    color: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default='default')  # Workspace color theme
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     owner_username: Mapped[str] = mapped_column(String(50), nullable=False)  # Denormalized for performance
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

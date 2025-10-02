@@ -68,13 +68,13 @@ bad_html_bad = """input[type="file"] {
 
 
 EXECUTING_WIDGET = """
-<div style="display: flex; align-items: center; gap: 8px; padding: 8px 12px; background-color: #e3f2fd; border-radius: 6px; border-left: 3px solid #2196f3;">
-    <div style="display: flex; gap: 4px;">
-        <div style="width: 6px; height: 6px; background-color: #2196f3; border-radius: 50%; animation: pulse 1.5s ease-in-out infinite;"></div>
-        <div style="width: 6px; height: 6px; background-color: #2196f3; border-radius: 50%; animation: pulse 1.5s ease-in-out 0.1s infinite;"></div>
-        <div style="width: 6px; height: 6px; background-color: #2196f3; border-radius: 50%; animation: pulse 1.5s ease-in-out 0.2s infinite;"></div>
+<div style="display: flex; align-items: center; gap: var(--space-2, 8px); padding: var(--space-2, 8px) var(--space-3, 12px); background-color: #e3f2fd; border-radius: var(--radius-md, 6px); border-left: 3px solid var(--color-info, #2196f3);">
+    <div style="display: flex; gap: var(--space-1, 4px);">
+        <div style="width: 8px; height: 8px; background-color: var(--color-info, #2196f3); border-radius: 50%; animation: pulse 1.5s ease-in-out infinite;"></div>
+        <div style="width: 8px; height: 8px; background-color: var(--color-info, #2196f3); border-radius: 50%; animation: pulse 1.5s ease-in-out 0.1s infinite;"></div>
+        <div style="width: 8px; height: 8px; background-color: var(--color-info, #2196f3); border-radius: 50%; animation: pulse 1.5s ease-in-out 0.2s infinite;"></div>
     </div>
-    <span style="color: #1976d2; font-size: 14px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+    <span style="color: #1976d2; font-size: var(--text-sm, 14px); font-family: var(--font-primary, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif); font-weight: var(--weight-medium, 500);">
         Executing code...
     </span>
 </div>
@@ -94,11 +94,11 @@ EXECUTING_WIDGET = """
 """
 
 GENERATING_WIDGET = """
-<div style="display: flex; align-items: center; gap: 8px; padding: 8px 12px; background-color: #f3e5f5; border-radius: 6px; border-left: 3px solid #9c27b0;">
+<div style="display: flex; align-items: center; gap: var(--space-2, 8px); padding: var(--space-2, 8px) var(--space-3, 12px); background-color: #f3e5f5; border-radius: var(--radius-md, 6px); border-left: 3px solid #9c27b0;">
     <div style="width: 80px; height: 4px; background-color: #e1bee7; border-radius: 2px; overflow: hidden;">
         <div style="width: 30%; height: 100%; background-color: #9c27b0; border-radius: 2px; animation: progress 2s ease-in-out infinite;"></div>
     </div>
-    <span style="color: #7b1fa2; font-size: 14px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+    <span style="color: #7b1fa2; font-size: var(--text-sm, 14px); font-family: var(--font-primary, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif); font-weight: var(--weight-medium, 500);">
         Generating...
     </span>
 </div>
@@ -125,13 +125,13 @@ DONE_WIDGET = """
 """
 
 DONE_WIDGET = """
-<div style="display: flex; align-items: center; gap: 8px; padding: 8px 12px; background-color: #e8f5e8; border-radius: 6px; border-left: 3px solid #4caf50; animation: fadeInOut 4s ease-in-out forwards;">
-    <div style="width: 16px; height: 16px; background-color: #4caf50; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+<div style="display: flex; align-items: center; gap: var(--space-2, 8px); padding: var(--space-2, 8px) var(--space-3, 12px); background-color: #e8f5e8; border-radius: var(--radius-md, 6px); border-left: 3px solid var(--color-success, #4caf50); animation: fadeInOut 4s ease-in-out forwards;">
+    <div style="width: 16px; height: 16px; background-color: var(--color-success, #4caf50); border-radius: 50%; display: flex; align-items: center; justify-content: center;">
         <svg width="10" height="8" viewBox="0 0 10 8" fill="none">
             <path d="M1 4L3.5 6.5L9 1" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
     </div>
-    <span style="color: #2e7d32; font-size: 14px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+    <span style="color: #2e7d32; font-size: var(--text-sm, 14px); font-family: var(--font-primary, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif); font-weight: var(--weight-medium, 500);">
         Generation complete
     </span>
 </div>
@@ -147,28 +147,28 @@ DONE_WIDGET = """
 """
 
 ERROR_HTML = """\
-<div style="display: flex; align-items: center; gap: 8px; padding: 12px; background-color: #ffebee; border-radius: 6px; border-left: 3px solid #f44336; margin: 8px 0;">
-    <div style="width: 20px; height: 20px; background-color: #f44336; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 12px;">
+<div style="display: flex; align-items: center; gap: var(--space-2, 8px); padding: var(--space-3, 12px); background-color: #ffebee; border-radius: var(--radius-md, 6px); border-left: 3px solid var(--color-error, #f44336); margin: var(--space-2, 8px) 0;">
+    <div style="width: 20px; height: 20px; background-color: var(--color-error, #f44336); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--text-inverse, white); font-weight: var(--weight-bold, 700); font-size: var(--text-xs, 12px);">
         !
     </div>
-    <div style="color: #c62828; font-size: 14px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+    <div style="color: #c62828; font-size: var(--text-sm, 14px); font-family: var(--font-primary, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif); font-weight: var(--weight-medium, 500);">
         <strong>Error:</strong> {}
     </div>
 </div>"""
 
 STOPPED_SANDBOX_HTML = """
-<div style="display: flex; align-items: center; gap: 8px; padding: 8px 12px; background-color: #f5f5f5; border-radius: 6px; border-left: 3px solid #9e9e9e; margin-bottom: 16px;">
-    <div style="width: 16px; height: 16px; background-color: #9e9e9e; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 10px;">
+<div style="display: flex; align-items: center; gap: var(--space-2, 8px); padding: var(--space-2, 8px) var(--space-3, 12px); background-color: #f5f5f5; border-radius: var(--radius-md, 6px); border-left: 3px solid #6b7280; margin-bottom: var(--space-4, 16px);">
+    <div style="width: 16px; height: 16px; background-color: #6b7280; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--text-inverse, white); font-weight: var(--weight-bold, 700); font-size: 10px;">
         ⏹
     </div>
     <div style="flex: 1;">
-        <div style="margin-bottom: 4px; font-size: 13px; color: #757575; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500;">
+        <div style="margin-bottom: var(--space-1, 4px); font-size: var(--text-sm, 13px); color: var(--text-secondary, #374151); font-family: var(--font-primary, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif); font-weight: var(--weight-medium, 500);">
             Sandbox stopped
         </div>
-        <div style="width: 100%; height: 8px; background-color: #e0e0e0; border-radius: 4px; overflow: hidden;">
-            <div style="height: 100%; background-color: #9e9e9e; border-radius: 4px; width: 100%;"></div>
+        <div style="width: 100%; height: 8px; background-color: #e5e7eb; border-radius: var(--radius-sm, 4px); overflow: hidden;">
+            <div style="height: 100%; background-color: #6b7280; border-radius: var(--radius-sm, 4px); width: 100%;"></div>
         </div>
-        <div style="display: flex; justify-content: space-between; margin-top: 4px; font-size: 11px; color: #757575; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+        <div style="display: flex; justify-content: space-between; margin-top: var(--space-1, 4px); font-size: 11px; color: var(--text-muted, #6b7280); font-family: var(--font-primary, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);">
             <span>Started: {start_time}</span>
             <span>Expired: {end_time}</span>
         </div>
@@ -203,19 +203,20 @@ TIMEOUT_HTML = """
 </style>
 """
 
+# Consolidated and improved timeout widget
 TIMEOUT_HTML = """
-<div style="display: flex; align-items: center; gap: 8px; padding: 6px 10px; background-color: #fafafa; border-radius: 4px; border-left: 2px solid #d1d5db; margin-bottom: 8px; font-size: 12px;">
-    <div style="width: 12px; height: 12px; background-color: #d1d5db; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 8px;">
+<div style="display: flex; align-items: center; gap: var(--space-2, 8px); padding: var(--space-2, 6px) var(--space-3, 10px); background-color: #fafafa; border-radius: var(--radius-sm, 4px); border-left: 2px solid #6b7280; margin-bottom: var(--space-2, 8px); font-size: var(--text-xs, 12px);">
+    <div style="width: 12px; height: 12px; background-color: #6b7280; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--text-inverse, white); font-weight: var(--weight-bold, 700); font-size: 8px;">
         ⏱
     </div>
     <div style="flex: 1;">
-        <div style="margin-bottom: 2px; font-size: 11px; color: #6b7280; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 400;">
+        <div style="margin-bottom: 2px; font-size: 11px; color: var(--text-secondary, #374151); font-family: var(--font-primary, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif); font-weight: var(--weight-regular, 400);">
             Sandbox timeout: {total_seconds}s
         </div>
         <div style="width: 100%; height: 6px; background-color: #e5e7eb; border-radius: 3px; overflow: hidden;">
             <div id="progress-bar-{unique_id}" style="height: 100%; background-color: #6b7280; border-radius: 3px; width: {current_progress}%; animation: progress-fill-{unique_id} {remaining_seconds}s linear forwards;"></div>
         </div>
-        <div style="display: flex; justify-content: space-between; margin-top: 2px; font-size: 10px; color: #9ca3af; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+        <div style="display: flex; justify-content: space-between; margin-top: 2px; font-size: 10px; color: var(--text-muted, #6b7280); font-family: var(--font-primary, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);">
             <span>Started: {start_time}</span>
             <span>Expires: {end_time}</span>
         </div>
@@ -230,19 +231,33 @@ TIMEOUT_HTML = """
 </style>
 """
 
-# just make the code font a bit smaller
+# Improved CSS with accessibility considerations
 custom_css = """
 <style type="text/css">
-/* Code font size */
+/* Code font size - respects user's zoom preferences */
 .highlight pre, .highlight code,
 div.input_area pre, div.output_area pre {
-    font-size: 12px !important;
+    font-size: 0.85rem !important;
     line-height: 1.4 !important;
+    font-family: var(--font-mono, 'SF Mono', Monaco, 'Cascadia Code', monospace) !important;
 }
 
 /* Fix prompt truncation */
 .jp-InputPrompt, .jp-OutputPrompt {
     text-overflow: clip !important;
+}
+
+/* Ensure proper contrast for code blocks */
+.highlight {
+    background-color: #f8f9fa !important;
+    border: 1px solid #e9ecef !important;
+    border-radius: 4px !important;
+    padding: 0.5rem !important;
+}
+
+/* Improve readability of status messages */
+.status-text {
+    color: var(--text-secondary, #374151) !important;
 }
 </style>
 """

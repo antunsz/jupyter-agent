@@ -265,7 +265,7 @@ class DatabaseManager:
             # Use raw SQL to avoid ORM relationship loading issues
             result = session.execute(
                 text("""
-                    SELECT id, name, description, owner_id, owner_username, created_at, updated_at
+                    SELECT id, name, description, color, owner_id, owner_username, created_at, updated_at
                     FROM workspaces 
                     WHERE owner_username = :username
                     ORDER BY updated_at DESC
@@ -280,6 +280,7 @@ class DatabaseManager:
                     id=row.id,
                     name=row.name,
                     description=row.description,
+                    color=row.color,
                     owner_id=row.owner_id,
                     owner_username=row.owner_username,
                     created_at=row.created_at,
@@ -299,7 +300,7 @@ class DatabaseManager:
                 select(Workspace).where(Workspace.id == workspace_id)
             ).scalar_one_or_none()
     
-    def update_workspace(self, workspace_id: Union[str, uuid.UUID], name: str = None, description: str = None) -> bool:
+    def update_workspace(self, workspace_id: Union[str, uuid.UUID], name: str = None, description: str = None, color: str = None) -> bool:
         """Update workspace details"""
         if isinstance(workspace_id, str):
             workspace_id = uuid.UUID(workspace_id)
@@ -316,9 +317,31 @@ class DatabaseManager:
                 workspace.name = name
             if description is not None:
                 workspace.description = description
+            if color is not None:
+                workspace.color = color
             
             workspace.updated_at = datetime.now()
             session.commit()
+            return True
+    
+    def update_workspace_color(self, workspace_id: Union[str, uuid.UUID], color: str) -> bool:
+        """Update workspace color"""
+        if isinstance(workspace_id, str):
+            workspace_id = uuid.UUID(workspace_id)
+            
+        with self.SessionLocal() as session:
+            workspace = session.execute(
+                select(Workspace).where(Workspace.id == workspace_id)
+            ).scalar_one_or_none()
+            
+            if not workspace:
+                logger.warning(f"Workspace {workspace_id} not found for color update")
+                return False
+            
+            workspace.color = color
+            workspace.updated_at = datetime.now()
+            session.commit()
+            logger.info(f"Updated workspace {workspace_id} color to {color}")
             return True
     
     def delete_workspace(self, workspace_id: Union[str, uuid.UUID]) -> bool:

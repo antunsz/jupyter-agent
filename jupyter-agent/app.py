@@ -17,6 +17,7 @@ from huggingface_hub import HfApi, HfFolder
 from jupyter_handler import JupyterNotebook
 from config import config_manager, AIProvider, PROVIDER_CONFIGS
 from user_manager import get_user_manager
+from i18n import i18n, t, set_language, get_available_languages
 
 if not get_space():
     try:
@@ -124,6 +125,7 @@ def format_workspaces_for_cards(workspaces):
                 'id': str(ws.id),
                 'name': ws.name,
                 'description': ws.description or '',
+                'color': getattr(ws, 'color', 'default'),  # Include color field
                 'notebook_count': notebook_count,
                 'updated_at': str(ws.updated_at)[:10] if ws.updated_at else '',
                 'created_at': str(ws.created_at)[:10] if ws.created_at else ''
@@ -135,6 +137,7 @@ def format_workspaces_for_cards(workspaces):
                 'id': ws['id'],
                 'name': ws['name'],
                 'description': ws['description'],
+                'color': ws.get('color', 'default'),  # Include color field
                 'notebook_count': notebook_count,
                 'updated_at': ws['updated_at'][:10],
                 'created_at': ws['created_at'][:10]
@@ -176,7 +179,7 @@ def enter_workspace(session_token, workspace_id):
     workspace_name = workspace.name if hasattr(workspace, 'name') else workspace['name']
     
     return (
-        f"Entered workspace: **{workspace_name}**",
+        "",  # Remove the "Entered workspace" message
         notebooks_html,
         workspace_name,
         workspace_id
@@ -238,6 +241,25 @@ def delete_notebook(session_token, workspace_id, notebook_id):
         return "Notebook deleted successfully!", notebooks_html
     else:
         return "Failed to delete notebook.", ""
+
+def update_workspace_color(session_token, workspace_id, color):
+    """Update workspace color"""
+    is_valid, username = validate_session(session_token)
+    if not is_valid:
+        return "Session expired. Please login again.", []
+    
+    if not workspace_id or not color:
+        return "Invalid workspace ID or color.", []
+    
+    # Update the color in the database
+    success = user_manager.update_workspace_color(workspace_id, color)
+    if success:
+        # Get updated workspaces and regenerate cards
+        workspaces = user_manager.get_user_workspaces(username)
+        updated_workspaces = format_workspaces_for_cards(workspaces)
+        return f"✅ Workspace color updated to {color}!", updated_workspaces
+    else:
+        return "❌ Failed to update workspace color.", []
 
 def open_notebook(session_token, workspace_id, notebook_id):
     """Open a notebook by navigating to AI Agent page (DB-backed)."""
@@ -331,21 +353,26 @@ def delete_workspace(session_token, workspace_id):
         return "Failed to delete workspace.", []
 
 def generate_notebooks_html(notebooks):
-    """Generate HTML for notebook list display"""
+    """Generate HTML for notebook card display - similar to workspace cards"""
     print(f"DEBUG: generate_notebooks_html called with {len(notebooks) if notebooks else 0} notebooks")
     print(f"DEBUG: notebooks type: {type(notebooks)}, content: {notebooks}")
     
     if not notebooks:
-        print(f"DEBUG: No notebooks found, returning empty state HTML")
+        print(f"DEBUG: No notebooks found, returning create first notebook card")
         return '''
-        <div style="text-align: center; padding: 40px; color: #666;">
-            <div style="font-size: 48px; margin-bottom: 16px;">📝</div>
-            <h3>No notebooks yet</h3>
-            <p>Create your first notebook to get started!</p>
+        <div class="notebook-list">
+            <div class="notebook-card create-notebook-card" data-action="create">
+                <div style="font-size: 48px; margin-bottom: 16px; color: var(--color-primary-500);">📓</div>
+                <h3 style="color: var(--text-primary); margin-bottom: 8px;">Create Your First Notebook</h3>
+                <p style="color: var(--text-muted); margin: 0;">Start analyzing data with AI-powered notebooks</p>
+            </div>
         </div>
         '''
     
-    notebooks_html = '<div style="display: flex; flex-direction: column; gap: 12px;">'
+    notebooks_html = '<div class="notebook-list">'
+    
+    # Color options for notebooks (cycling through them)
+    colors = ['blue', 'green', 'purple', 'orange', 'teal', 'pink', 'indigo', 'red']
     
     for i, notebook in enumerate(notebooks):
         print(f"DEBUG: Processing notebook {i}: type={type(notebook)}, content={notebook}")
@@ -367,26 +394,26 @@ def generate_notebooks_html(notebooks):
             created_date = created_at[:10] if created_at else 'Unknown'
             updated_date = updated_at[:10] if updated_at else 'Unknown'
             
+            # Assign color based on index
+            color = colors[i % len(colors)]
+            
             print(f"DEBUG: Formatted notebook - name='{notebook_name}', id='{notebook_id}', created='{created_date}', updated='{updated_date}'")
             
             notebooks_html += f'''
-            <div class="notebook-item" style="background: white; border: 1px solid #e1e5e9; border-radius: 12px; padding: 16px; transition: all 0.2s ease;">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <div>
-                        <h4 style="margin: 0 0 8px 0; color: #333; font-size: 16px;">📓 {notebook_name}</h4>
-                        <div style="font-size: 12px; color: #666;">
-                            <span>Created: {created_date}</span> • 
-                            <span>Updated: {updated_date}</span>
-                        </div>
-                    </div>
-                    <div style="display: flex; gap: 8px;">
-                        <button class="notebook-btn open-btn" data-notebook-id="{notebook_id}" data-action="open" style="background: #667eea; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
-                            Open
-                        </button>
-                        <button class="notebook-btn delete-btn" data-notebook-id="{notebook_id}" data-action="delete" style="background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer;">
-                            Delete
-                        </button>
-                    </div>
+            <div class="notebook-card color-{color}" data-notebook-id="{notebook_id}">
+                <div class="notebook-card-icon">📓</div>
+                <div class="notebook-card-title">{notebook_name}</div>
+                <div class="notebook-card-stats">
+                    <span>Created: {created_date}</span>
+                    <span>Updated: {updated_date}</span>
+                </div>
+                <div class="notebook-actions" role="group" aria-label="Notebook actions">
+                    <button class="notebook-btn open-btn btn btn-primary" data-notebook-id="{notebook_id}" data-action="open" type="button">
+                        Open
+                    </button>
+                    <button class="notebook-btn delete-btn btn btn-secondary" data-notebook-id="{notebook_id}" data-action="delete" type="button">
+                        Delete
+                    </button>
                 </div>
             </div>
             '''
@@ -394,6 +421,15 @@ def generate_notebooks_html(notebooks):
         except Exception as e:
             print(f"DEBUG: Error processing notebook {i}: {e}")
             print(f"DEBUG: Notebook object: {notebook}")
+    
+    # Add "Create New Notebook" card at the end
+    notebooks_html += '''
+    <div class="notebook-card create-notebook-card" data-action="create">
+        <div style="font-size: 48px; margin-bottom: 16px; color: var(--color-primary-500);">➕</div>
+        <h3 style="color: var(--text-primary); margin-bottom: 8px;">Create New Notebook</h3>
+        <p style="color: var(--text-muted); margin: 0;">Add another notebook to this workspace</p>
+    </div>
+    '''
     
     notebooks_html += '</div>'
     print(f"DEBUG: Final HTML length: {len(notebooks_html)}")
@@ -601,53 +637,837 @@ def clear(msg_state, request: gr.Request):
 
 
 css = """
+/* CSS Variables for Modern Blue Design System */
+:root {
+    /* Primary Blue Colors - Modern Platform Theme */
+    --color-primary-50: #eff6ff;
+    --color-primary-100: #dbeafe;
+    --color-primary-200: #bfdbfe;
+    --color-primary-300: #93c5fd;
+    --color-primary-400: #60a5fa;
+    --color-primary-500: #3b82f6;  /* Main brand blue */
+    --color-primary-600: #2563eb;
+    --color-primary-700: #1d4ed8;
+    --color-primary-800: #1e40af;
+    --color-primary-900: #1e3a8a;
+    
+    /* Secondary Colors */
+    --color-secondary-500: #6366f1;  /* Indigo */
+    --color-secondary-600: #4f46e5;
+    
+    /* Semantic Colors */
+    --color-success: #10b981;
+    --color-warning: #f59e0b;
+    --color-error: #ef4444;
+    --color-info: --color-primary-500;
+    
+    /* Neutral Colors - Professional */
+    --color-gray-50: #f9fafb;
+    --color-gray-100: #f3f4f6;
+    --color-gray-200: #e5e7eb;
+    --color-gray-300: #d1d5db;
+    --color-gray-400: #9ca3af;
+    --color-gray-500: #6b7280;
+    --color-gray-600: #4b5563;
+    --color-gray-700: #374151;
+    --color-gray-800: #1f2937;
+    --color-gray-900: #111827;
+    
+    /* Text Colors - High Contrast */
+    --text-primary: #111827;
+    --text-secondary: #374151;
+    --text-muted: #6b7280;
+    --text-inverse: #ffffff;
+    --text-brand: var(--color-primary-600);
+    
+    /* Background Colors */
+    --bg-primary: #ffffff;
+    --bg-secondary: #f9fafb;
+    --bg-muted: #f3f4f6;
+    --bg-brand: var(--color-primary-500);
+    --bg-brand-light: var(--color-primary-50);
+    
+    /* Modern Blue Gradients */
+    --gradient-primary: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+    --gradient-hero: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 50%, #2563eb 100%);
+    --gradient-subtle: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+    --gradient-glass: linear-gradient(145deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0.05) 100%);
+    
+    /* Spacing System */
+    --space-1: 0.25rem;   /* 4px */
+    --space-2: 0.5rem;    /* 8px */
+    --space-3: 0.75rem;   /* 12px */
+    --space-4: 1rem;      /* 16px */
+    --space-5: 1.25rem;   /* 20px */
+    --space-6: 1.5rem;    /* 24px */
+    --space-8: 2rem;      /* 32px */
+    --space-10: 2.5rem;   /* 40px */
+    --space-12: 3rem;     /* 48px */
+    --space-16: 4rem;     /* 64px */
+    --space-20: 5rem;     /* 80px */
+    
+    /* Border Radius */
+    --radius-sm: 0.375rem;  /* 6px */
+    --radius-md: 0.5rem;    /* 8px */
+    --radius-lg: 0.75rem;   /* 12px */
+    --radius-xl: 1rem;      /* 16px */
+    --radius-2xl: 1.5rem;   /* 24px */
+    --radius-full: 50%;
+    
+    /* Shadows - Modern */
+    --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+    --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+    --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+    --shadow-2xl: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+    --shadow-brand: 0 10px 25px -5px rgba(59, 130, 246, 0.3);
+    
+    /* Transitions */
+    --transition-fast: 0.15s ease;
+    --transition-base: 0.2s ease;
+    --transition-slow: 0.3s ease;
+    
+    /* Typography */
+    --font-primary: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --font-mono: 'SF Mono', Monaco, 'Cascadia Code', 'Fira Code', monospace;
+    
+    /* Font Sizes - Modern Scale */
+    --text-xs: 0.75rem;     /* 12px */
+    --text-sm: 0.875rem;    /* 14px */
+    --text-base: 1rem;      /* 16px */
+    --text-lg: 1.125rem;    /* 18px */
+    --text-xl: 1.25rem;     /* 20px */
+    --text-2xl: 1.5rem;     /* 24px */
+    --text-3xl: 1.875rem;   /* 30px */
+    --text-4xl: 2.25rem;    /* 36px */
+    --text-5xl: 3rem;       /* 48px */
+    
+    /* Font Weights */
+    --weight-light: 300;
+    --weight-regular: 400;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --weight-bold: 700;
+    --weight-extrabold: 800;
+}
+
+/* Global Styles */
+* {
+    box-sizing: border-box;
+}
+
+body {
+    font-family: var(--font-primary);
+    background-color: var(--bg-secondary);
+    color: var(--text-primary);
+    line-height: 1.6;
+}
+
 #component-0 {
     height: 100vh;
     overflow-y: auto;
-    padding: 20px;
+    padding: 0;
+    background: var(--bg-secondary);
 }
 
 .gradio-container {
-    height: 100vh !important;
+    min-height: 100vh !important;
+    max-width: 100% !important;
 }
 
 .contain {
     height: 100vh !important;
+    max-width: 100% !important;
+    padding: 0 !important;
 }
 
-/* Workspace Cards Styling */
-.workspace-card {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    border-radius: 16px;
-    padding: 24px;
-    margin: 12px;
-    color: white;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-    transition: all 0.3s ease;
-    cursor: pointer;
+/* Login Page Styling - Modern Platform Design */
+.login-container {
+    min-height: 100vh;
+    display: flex;
+    background: var(--gradient-hero);
     position: relative;
     overflow: hidden;
 }
 
-.workspace-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
+.login-left {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: var(--space-16) var(--space-12);
+    position: relative;
+    z-index: 2;
 }
 
+.login-right {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-8);
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-2xl);
+}
+
+/* Animated background elements */
+.login-container::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    background: repeating-linear-gradient(
+        45deg,
+        transparent,
+        transparent 2px,
+        rgba(255, 255, 255, 0.03) 2px,
+        rgba(255, 255, 255, 0.03) 4px
+    );
+    animation: drift 20s linear infinite;
+    z-index: 1;
+}
+
+@keyframes drift {
+    0% { transform: translate(-50%, -50%) rotate(0deg); }
+    100% { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+/* Brand section */
+.brand-section {
+    color: var(--text-inverse);
+}
+
+.brand-logo {
+    width: 80px;
+    height: 80px;
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: var(--radius-2xl);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--text-4xl);
+    margin-bottom: var(--space-8);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.brand-title {
+    font-size: var(--text-5xl);
+    font-weight: var(--weight-bold);
+    margin-bottom: var(--space-4);
+    line-height: 1.1;
+}
+
+.brand-subtitle {
+    font-size: var(--text-xl);
+    font-weight: var(--weight-medium);
+    margin-bottom: var(--space-6);
+    opacity: 0.9;
+    line-height: 1.4;
+}
+
+.brand-description {
+    font-size: var(--text-lg);
+    opacity: 0.8;
+    line-height: 1.6;
+    max-width: 500px;
+}
+
+/* Form section */
+.form-section {
+    width: 100%;
+    max-width: 400px;
+    padding: var(--space-8);
+    background: var(--bg-primary) !important;
+}
+
+/* Fix Gradio container backgrounds - Remove ALL grey backgrounds */
+.gradio-container, .gradio-container > div {
+    background: transparent !important;
+}
+
+/* Ensure tab containers have clean backgrounds */
+.tab-nav, .tabitem {
+    background: var(--bg-primary) !important;
+}
+
+/* Remove any unwanted grey backgrounds from ALL Gradio components */
+.gr-box, .gr-form, .gr-panel, .gr-block, .gr-group {
+    background: var(--bg-primary) !important;
+    border: none !important;
+}
+
+/* Target specific Gradio containers that may have grey backgrounds */
+[class*="gradio"], [class*="gr-"] {
+    background-color: var(--bg-primary) !important;
+}
+
+/* Force clean white background on all form containers */
+.tab-nav, .tab-content, .tabitem, [role="tabpanel"] {
+    background: var(--bg-primary) !important;
+    background-color: var(--bg-primary) !important;
+}
+
+/* Override any inherited backgrounds from Gradio */
+.login-right * {
+    background-color: transparent !important;
+}
+
+.form-section * {
+    background-color: transparent !important;
+}
+
+/* Specifically target the Tab content areas */
+.gr-tabs .gr-tab-content {
+    background: var(--bg-primary) !important;
+}
+
+.form-header {
+    text-align: center;
+    margin-bottom: var(--space-8);
+    background: transparent !important;
+}
+
+.form-title {
+    font-size: var(--text-3xl);
+    font-weight: var(--weight-bold);
+    color: var(--text-primary);
+    margin-bottom: var(--space-2);
+}
+
+.form-subtitle {
+    font-size: var(--text-base);
+    color: var(--text-muted);
+    margin-bottom: var(--space-8);
+}
+
+/* Language selector */
+.language-selector {
+    position: fixed !important;
+    top: var(--space-6) !important;
+    right: var(--space-6) !important;
+    z-index: 1000 !important;
+    pointer-events: auto !important;
+}
+
+.language-globe-btn {
+    background: rgba(255, 255, 255, 0.15) !important;
+    border: 1px solid rgba(255, 255, 255, 0.3) !important;
+    color: white !important;
+    padding: var(--space-3) !important;
+    border-radius: var(--radius-full) !important;
+    font-size: var(--text-lg) !important;
+    cursor: pointer !important;
+    transition: all var(--transition-base) !important;
+    backdrop-filter: blur(10px) !important;
+    width: 44px !important;
+    height: 44px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: unset !important;
+    min-width: unset !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1) !important;
+    pointer-events: auto !important;
+}
+
+.language-globe-btn svg {
+    color: white !important;
+    stroke: white !important;
+    fill: none !important;
+    width: 20px !important;
+    height: 20px !important;
+    display: block !important;
+    pointer-events: none !important;
+}
+
+.language-globe-btn:hover {
+    background: rgba(255, 255, 255, 0.25) !important;
+    border-color: rgba(255, 255, 255, 0.5) !important;
+    transform: scale(1.08) !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15) !important;
+}
+
+.language-globe-btn:active {
+    transform: scale(0.95) !important;
+}
+
+.language-globe-btn:focus {
+    outline: 2px solid rgba(255, 255, 255, 0.6) !important;
+    outline-offset: 2px !important;
+}
+
+/* Hide the old language button styles */
+.language-btn {
+    display: none;
+}
+
+/* Modern Form Inputs */
+.modern-input {
+    background: var(--bg-primary) !important;
+    border: 1px solid var(--color-gray-300) !important;
+    border-radius: var(--radius-lg) !important;
+    padding: var(--space-4) !important;
+    font-size: var(--text-base) !important;
+    transition: all var(--transition-base) !important;
+    margin-bottom: var(--space-4) !important;
+}
+
+.modern-input:focus {
+    border-color: var(--color-primary-500) !important;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1) !important;
+    outline: none !important;
+}
+
+/* Button Styles */
+.btn {
+    padding: var(--space-4) var(--space-6);
+    border-radius: var(--radius-lg);
+    font-weight: var(--weight-medium);
+    font-size: var(--text-base);
+    transition: all var(--transition-base);
+    cursor: pointer;
+    border: none;
+    min-height: 48px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    font-family: var(--font-primary);
+}
+
+.btn-primary {
+    background: var(--gradient-primary);
+    color: var(--text-inverse);
+    box-shadow: var(--shadow-brand);
+}
+
+.btn-primary:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 15px 30px -5px rgba(59, 130, 246, 0.4);
+}
+
+.btn-secondary {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--color-gray-300);
+}
+
+.btn-secondary:hover {
+    background: var(--bg-muted);
+    border-color: var(--color-gray-400);
+    transform: translateY(-1px);
+}
+
+.btn-full {
+    width: 100%;
+}
+
+.btn-google {
+    background: var(--bg-primary) !important;
+    border: 1px solid var(--color-gray-300) !important;
+    color: var(--text-primary) !important;
+}
+
+.btn-google:hover {
+    background: var(--bg-muted) !important;
+    border-color: var(--color-primary-300) !important;
+}
+
+/* Text Links */
+.text-link {
+    color: var(--color-primary-600);
+    text-decoration: none;
+    font-weight: var(--weight-medium);
+    transition: color var(--transition-base);
+}
+
+.text-link:hover {
+    color: var(--color-primary-700);
+    text-decoration: underline;
+}
+
+/* Terms text */
+.terms-text {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+    text-align: center;
+    margin-top: var(--space-6);
+    line-height: 1.5;
+}
+
+/* Message styling */
+.message {
+    margin-top: var(--space-4);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+}
+
+/* Tab styling */
+.tab-nav {
+    border-bottom: 1px solid var(--color-gray-200) !important;
+}
+
+.tab-nav button {
+    color: var(--text-muted) !important;
+    border-bottom: 2px solid transparent !important;
+    font-weight: var(--weight-medium) !important;
+}
+
+.tab-nav button[aria-selected="true"] {
+    color: var(--color-primary-600) !important;
+    border-bottom-color: var(--color-primary-600) !important;
+}
+
+/* Responsive Design */
+@media (max-width: 1024px) {
+    .login-container {
+        flex-direction: column;
+    }
+    
+    .login-left {
+        padding: var(--space-8);
+        text-align: center;
+    }
+    
+    .login-right {
+        padding: var(--space-6);
+    }
+    
+    .brand-title {
+        font-size: var(--text-4xl);
+    }
+    
+    .brand-subtitle {
+        font-size: var(--text-lg);
+    }
+}
+
+@media (max-width: 768px) {
+    .login-left {
+        padding: var(--space-6);
+    }
+    
+    .brand-title {
+        font-size: var(--text-3xl);
+    }
+    
+    .brand-subtitle {
+        font-size: var(--text-base);
+    }
+    
+    .form-section {
+        padding: var(--space-6);
+    }
+}
+
+/* Language Modal Styling */
+.language-modal {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    background: rgba(0, 0, 0, 0.5) !important;
+    display: none !important;
+    align-items: center !important;
+    justify-content: center !important;
+    z-index: 9999 !important;
+    backdrop-filter: blur(4px);
+}
+
+.language-modal.active {
+    display: flex !important;
+}
+
+.language-modal-content {
+    background: var(--bg-primary) !important;
+    border-radius: var(--radius-xl) !important;
+    padding: var(--space-6) !important;
+    min-width: 280px !important;
+    box-shadow: var(--shadow-2xl) !important;
+    animation: modalSlideIn 0.3s ease-out;
+}
+
+.language-modal-title {
+    text-align: center;
+    margin-bottom: var(--space-4);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    color: var(--text-primary);
+}
+
+.language-options {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.language-option-btn {
+    background: transparent !important;
+    border: 1px solid var(--color-gray-200) !important;
+    color: var(--text-primary) !important;
+    padding: var(--space-3) var(--space-4) !important;
+    border-radius: var(--radius-lg) !important;
+    font-size: var(--text-base) !important;
+    cursor: pointer !important;
+    transition: all var(--transition-base) !important;
+    text-align: left !important;
+    width: 100% !important;
+    justify-content: flex-start !important;
+}
+
+.language-option-btn:hover {
+    background: var(--bg-brand-light) !important;
+    border-color: var(--color-primary-300) !important;
+    color: var(--color-primary-700) !important;
+}
+
+/* Focus Management for Accessibility */
+*:focus {
+    outline: 2px solid var(--color-primary-500);
+    outline-offset: 2px;
+}
+
+/* Button Reset */
+button {
+    outline: none;
+}
+
+button:focus {
+    outline: 2px solid var(--color-primary-500);
+    outline-offset: 2px;
+}
+
+/* Workspace Cards Styling - Modern Clean Design */
+.workspace-card {
+    background: var(--bg-primary);
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--radius-xl);
+    padding: var(--space-6);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: all var(--transition-base);
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+.workspace-card:hover {
+    border-color: var(--color-primary-300);
+    box-shadow: 0 8px 25px rgba(59, 130, 246, 0.15);
+    transform: translateY(-2px);
+}
+
+.workspace-card:hover .workspace-edit-btn {
+    opacity: 1;
+    visibility: visible;
+}
+
+.workspace-card:focus {
+    outline: 2px solid var(--color-primary-500);
+    outline-offset: 2px;
+}
+
+/* Color Edit Button */
+.workspace-edit-btn {
+    position: absolute;
+    top: var(--space-3);
+    right: var(--space-3);
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid var(--color-gray-300);
+    border-radius: var(--radius-full);
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    transition: all var(--transition-base);
+    z-index: 10;
+    font-size: 14px;
+    color: var(--text-secondary);
+}
+
+.workspace-edit-btn:hover {
+    background: var(--bg-primary);
+    border-color: var(--color-primary-400);
+    color: var(--color-primary-600);
+    transform: scale(1.1);
+}
+
+/* Color Picker Modal */
+#color_picker_modal_container,
+.color-picker-modal-overlay {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    background: rgba(0, 0, 0, 0.5) !important;
+    display: none !important; /* Hidden by default */
+    align-items: center !important;
+    justify-content: center !important;
+    z-index: 1000 !important;
+    backdrop-filter: blur(4px);
+}
+
+#color_picker_modal_container.show,
+.color-picker-modal-overlay.show {
+    display: flex !important; /* Show when needed */
+}
+
+.color-picker-content {
+    background: var(--bg-primary) !important;
+    border-radius: var(--radius-xl) !important;
+    padding: var(--space-6) !important;
+    min-width: 320px !important;
+    box-shadow: var(--shadow-2xl) !important;
+    animation: modalSlideIn 0.3s ease-out;
+}
+
+.color-picker-title {
+    text-align: center;
+    margin-bottom: var(--space-4);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    color: var(--text-primary);
+}
+
+.color-options {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+}
+
+.color-option {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--radius-lg);
+    cursor: pointer;
+    border: 2px solid transparent;
+    transition: all var(--transition-base);
+    position: relative;
+}
+
+.color-option:hover {
+    transform: scale(1.1);
+    border-color: var(--color-gray-400);
+}
+
+.color-option.selected {
+    border-color: var(--text-primary);
+    transform: scale(1.1);
+}
+
+.color-option.selected::after {
+    content: '✓';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: white;
+    font-weight: bold;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* Predefined workspace colors */
+.workspace-card.color-blue {
+    border-left: 4px solid #3b82f6;
+}
+
+.workspace-card.color-green {
+    border-left: 4px solid #10b981;
+}
+
+.workspace-card.color-purple {
+    border-left: 4px solid #8b5cf6;
+}
+
+.workspace-card.color-orange {
+    border-left: 4px solid #f59e0b;
+}
+
+.workspace-card.color-red {
+    border-left: 4px solid #ef4444;
+}
+
+.workspace-card.color-pink {
+    border-left: 4px solid #ec4899;
+}
+
+.workspace-card.color-indigo {
+    border-left: 4px solid #6366f1;
+}
+
+.workspace-card.color-teal {
+    border-left: 4px solid #14b8a6;
+}
+
+.workspace-card.color-yellow {
+    border-left: 4px solid #eab308;
+}
+
+.workspace-card.color-gray {
+    border-left: 4px solid #6b7280;
+}
+
+/* Workspace category styling with left border accent */
 .workspace-card.analytics {
-    background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+    border-left: 4px solid #10b981;
 }
 
 .workspace-card.marketing {
-    background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);
+    border-left: 4px solid #f59e0b;
 }
 
 .workspace-card.sales {
-    background: linear-gradient(135deg, #fa709a 0%, #fee140 100%);
+    border-left: 4px solid #8b5cf6;
 }
 
 .workspace-card.default {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    border-left: 4px solid var(--color-primary-500);
+}
+    transition: all var(--transition-slow);
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    min-height: 200px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.workspace-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(102, 126, 234, 0.2);
+}
+
+.workspace-card:focus {
+    outline: 3px solid var(--color-primary-100);
+    outline-offset: 2px;
+}
+
+.workspace-card.analytics {
+    background: var(--gradient-analytics);
+}
+
+.workspace-card.marketing {
+    background: var(--gradient-marketing);
+}
+
+.workspace-card.sales {
+    background: var(--gradient-sales);
+}
+
+.workspace-card.default {
+    background: var(--gradient-primary);
 }
 
 .workspace-card-icon {
@@ -686,119 +1506,373 @@ css = """
 
 .workspace-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 20px;
-    padding: 20px 0;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: var(--space-5);
+    padding: var(--space-5) 0;
+}
+
+@media (max-width: 640px) {
+    .workspace-grid {
+        grid-template-columns: 1fr;
+        gap: var(--space-4);
+    }
 }
 
 .create-workspace-card {
-    background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-    border: 2px dashed rgba(255, 255, 255, 0.3);
+    background: var(--bg-primary);
+    border: 2px dashed var(--color-gray-300);
+    color: var(--text-primary);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     min-height: 200px;
     text-align: center;
+    transition: all var(--transition-base);
 }
 
 .create-workspace-card:hover {
-    border-color: rgba(255, 255, 255, 0.6);
+    border-color: var(--color-primary-400);
+    color: var(--color-primary-600);
+    transform: translateY(-2px);
+    box-shadow: 0 8px 25px rgba(59, 130, 246, 0.1);
+}
+
+.create-workspace-card:focus {
+    outline: 3px solid var(--color-primary-100);
+    outline-offset: 2px;
 }
 
 .workspace-header {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    padding: 24px;
-    border-radius: 16px;
-    margin-bottom: 24px;
+    background: var(--gradient-primary);
+    color: var(--text-inverse);
+    padding: var(--space-6);
+    border-radius: var(--radius-xl);
+    margin-bottom: var(--space-6);
+    text-align: center;
 }
 
 .workspace-header h2 {
     margin: 0;
-    font-size: 28px;
-    font-weight: 600;
+    font-size: var(--text-2xl);
+    font-weight: var(--weight-semibold);
 }
 
 .workspace-header p {
-    margin: 8px 0 0 0;
+    margin: var(--space-2) 0 0 0;
     opacity: 0.9;
-    font-size: 16px;
+    font-size: var(--text-base);
+    max-width: 600px;
+    margin-left: auto;
+    margin-right: auto;
 }
 
-.notebook-item {
-    background: white;
-    border: 1px solid #e1e5e9;
-    border-radius: 12px;
-    padding: 16px;
-    margin: 8px 0;
-    transition: all 0.2s ease;
+/* Notebook Grid Layout - Similar to Workspace Cards */
+.notebook-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: var(--space-5);
+    padding: var(--space-5) 0;
 }
 
-.notebook-item:hover {
-    border-color: #667eea;
-    box-shadow: 0 4px 12px rgba(102, 126, 234, 0.1);
+@media (max-width: 640px) {
+    .notebook-list {
+        grid-template-columns: 1fr;
+        gap: var(--space-4);
+    }
+}
+
+/* Notebook Card Styling - Similar to Workspace Card */
+.notebook-card {
+    background: var(--bg-primary);
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--radius-xl);
+    padding: var(--space-6);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: all var(--transition-base);
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    min-height: 200px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.notebook-card:hover {
+    border-color: var(--color-primary-300);
+    box-shadow: 0 8px 25px rgba(59, 130, 246, 0.15);
+    transform: translateY(-2px);
+}
+
+.notebook-card:focus {
+    outline: 2px solid var(--color-primary-500);
+    outline-offset: 2px;
+}
+
+/* Notebook card color variations */
+.notebook-card.color-blue {
+    border-left: 4px solid #3b82f6;
+}
+
+.notebook-card.color-green {
+    border-left: 4px solid #10b981;
+}
+
+.notebook-card.color-purple {
+    border-left: 4px solid #8b5cf6;
+}
+
+.notebook-card.color-orange {
+    border-left: 4px solid #f59e0b;
+}
+
+.notebook-card.color-red {
+    border-left: 4px solid #ef4444;
+}
+
+.notebook-card.color-pink {
+    border-left: 4px solid #ec4899;
+}
+
+.notebook-card.color-indigo {
+    border-left: 4px solid #6366f1;
+}
+
+.notebook-card.color-teal {
+    border-left: 4px solid #14b8a6;
+}
+
+.notebook-card.color-yellow {
+    border-left: 4px solid #eab308;
+}
+
+.notebook-card.color-gray {
+    border-left: 4px solid #6b7280;
+}
+
+.notebook-card.default {
+    border-left: 4px solid var(--color-primary-500);
+}
+
+.notebook-card-icon {
+    width: 60px;
+    height: 60px;
+    background: var(--color-gray-100);
+    border-radius: var(--radius-full);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    margin-bottom: var(--space-4);
+    color: var(--text-secondary);
+}
+
+.notebook-card-title {
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    margin-bottom: var(--space-2);
+    line-height: 1.2;
+    color: var(--text-primary);
+}
+
+.notebook-card-stats {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    margin-top: auto;
+    padding-top: var(--space-4);
+}
+
+.notebook-actions {
+    display: flex;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+}
+
+.notebook-actions .btn {
+    min-width: 44px;
+    flex: 1;
+}
+
+/* Create Notebook Card */
+.create-notebook-card {
+    background: var(--bg-primary);
+    border: 2px dashed var(--color-gray-300);
+    color: var(--text-primary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 200px;
+    text-align: center;
+    transition: all var(--transition-base);
+    cursor: pointer;
+}
+
+.create-notebook-card:hover {
+    border-color: var(--color-primary-400);
+    color: var(--color-primary-600);
+    transform: translateY(-2px);
+    box-shadow: 0 8px 25px rgba(59, 130, 246, 0.1);
+}
+
+.create-notebook-card:focus {
+    outline: 3px solid var(--color-primary-100);
+    outline-offset: 2px;
+}
+
+.empty-state {
+    text-align: center;
+    padding: var(--space-8);
+    color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    align-items: center;
+    justify-content: center;
+    border: 1px dashed var(--color-gray-300);
+    border-radius: var(--radius-xl);
+    background: var(--bg-primary);
+}
+
+.empty-state__icon {
+    font-size: var(--text-4xl);
+    line-height: 1;
+}
+
+.empty-state__title {
+    margin: 0;
+    font-size: var(--text-xl);
+    font-weight: var(--weight-semibold);
+    color: var(--text-primary);
+}
+
+.empty-state__description {
+    margin: 0;
+    font-size: var(--text-sm);
+}
+
+/* Button System */
+.btn {
+    padding: var(--space-3) var(--space-6);
+    border-radius: var(--radius-md);
+    font-weight: var(--weight-medium);
+    font-size: var(--text-sm);
+    transition: all var(--transition-base);
+    cursor: pointer;
+    border: none;
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+}
+
+.btn-primary {
+    background: var(--gradient-primary);
+    color: var(--text-inverse);
+}
+
+.btn-primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+}
+
+.btn-secondary {
+    background: var(--color-gray-100);
+    color: var(--color-gray-700);
+}
+
+.btn-secondary:hover {
+    background: var(--color-gray-200);
+    transform: translateY(-1px);
+}
+
+.btn-sm {
+    padding: var(--space-2) var(--space-4);
+    font-size: var(--text-xs);
+    min-height: 36px;
+}
+
+.btn-lg {
+    padding: var(--space-4) var(--space-8);
+    font-size: var(--text-base);
+    min-height: 48px;
 }
 
 .back-button {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
+    background: var(--gradient-primary);
+    color: var(--text-inverse);
     border: none;
-    padding: 12px 24px;
-    border-radius: 8px;
-    font-weight: 500;
+    padding: var(--space-3) var(--space-6);
+    border-radius: var(--radius-md);
+    font-weight: var(--weight-medium);
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: all var(--transition-base);
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
 }
 
 .back-button:hover {
-    transform: translateY(-2px);
+    transform: translateY(-1px);
     box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
 }
 
 /* Notebook Context Display */
 #current_notebook_display {
-    margin-bottom: 16px;
+    margin-bottom: var(--space-4);
+    max-width: 100%;
 }
 
 .notebook-context-card {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    color: white;
-    padding: 16px;
-    border-radius: 12px;
-    margin-bottom: 16px;
+    background: var(--gradient-primary);
+    color: var(--text-inverse);
+    padding: var(--space-4);
+    border-radius: var(--radius-lg);
+    margin-bottom: var(--space-4);
     box-shadow: 0 4px 12px rgba(102, 126, 234, 0.15);
+    max-width: 800px;
+    word-wrap: break-word;
 }
 
 .notebook-context-header {
     display: flex;
     align-items: center;
-    gap: 12px;
-    margin-bottom: 8px;
+    gap: var(--space-3);
+    margin-bottom: var(--space-2);
 }
 
 .notebook-context-icon {
-    font-size: 24px;
+    font-size: var(--text-xl);
 }
 
 .notebook-context-title {
     margin: 0;
-    font-size: 18px;
-    font-weight: 600;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
 }
 
 .notebook-context-meta {
-    font-size: 12px;
+    font-size: var(--text-xs);
     opacity: 0.9;
+    color: var(--text-secondary);
 }
 
 .notebook-context-description {
-    font-size: 13px;
+    font-size: var(--text-sm);
     opacity: 0.8;
-    margin-top: 8px;
+    margin-top: var(--space-2);
+    line-height: 1.5;
 }
 
-/* Modal Styling */
+/* Modal Styling with Better UX */
 #credentials_modal_container {
     position: fixed !important;
     top: 0 !important;
@@ -811,16 +1885,17 @@ css = """
     align-items: center !important;
     z-index: 9999 !important;
     backdrop-filter: blur(4px);
+    padding: var(--space-4);
 }
 
 #credentials_modal_content {
     background: white !important;
-    border-radius: 16px !important;
+    border-radius: var(--radius-xl) !important;
     max-width: 600px !important;
     width: 90vw !important;
     max-height: 80vh !important;
     overflow-y: auto !important;
-    padding: 24px !important;
+    padding: var(--space-8) !important;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3) !important;
     position: relative !important;
     animation: modalSlideIn 0.3s ease-out;
@@ -839,34 +1914,157 @@ css = """
 
 #modal_close_btn {
     position: absolute !important;
-    top: 16px !important;
-    right: 16px !important;
-    background: #dc3545 !important;
-    color: white !important;
+    top: var(--space-4) !important;
+    right: var(--space-4) !important;
+    background: var(--color-error) !important;
+    color: var(--text-inverse) !important;
     border: none !important;
-    border-radius: 50% !important;
-    width: 32px !important;
-    height: 32px !important;
-    font-size: 16px !important;
+    border-radius: var(--radius-full) !important;
+    width: 44px !important;
+    height: 44px !important;
+    font-size: var(--text-base) !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
     cursor: pointer !important;
     z-index: 10000 !important;
+    transition: all var(--transition-base) !important;
 }
 
 #modal_close_btn:hover {
     background: #c82333 !important;
-    transform: scale(1.1) !important;
+    transform: scale(1.05) !important;
 }
 
-/* Ensure modal content is responsive */
+#modal_close_btn:focus {
+    outline: 2px solid var(--color-primary-500) !important;
+    outline-offset: 2px !important;
+}
+
+/* Responsive Modal */
 @media (max-width: 768px) {
     #credentials_modal_content {
         width: 95vw !important;
-        padding: 16px !important;
+        padding: var(--space-4) !important;
         max-height: 90vh !important;
+        margin: var(--space-4);
     }
+    
+    #modal_close_btn {
+        top: var(--space-2) !important;
+        right: var(--space-2) !important;
+        width: 40px !important;
+        height: 40px !important;
+    }
+}
+
+@media (max-width: 480px) {
+    #credentials_modal_content {
+        width: 100vw !important;
+        height: 100vh !important;
+        max-height: 100vh !important;
+        border-radius: 0 !important;
+        margin: 0;
+    }
+}
+
+/* Additional Hover Effects and Interactive States */
+.notebook-btn:hover {
+    transform: translateY(-1px) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15) !important;
+}
+
+.workspace-card:active {
+    transform: translateY(0) !important;
+}
+
+/* Status Indicator Improvements */
+.status-indicator {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    margin: var(--space-2) 0;
+}
+
+/* Better Input Focus States */
+input:focus, textarea:focus, select:focus {
+    outline: 2px solid var(--color-primary-500) !important;
+    outline-offset: 2px !important;
+    border-color: var(--color-primary-500) !important;
+}
+
+/* Card Grid Improvements */
+.workspace-card-icon {
+    width: 60px;
+    height: 60px;
+    background: var(--color-gray-100);
+    border-radius: var(--radius-full);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--text-xl);
+    margin-bottom: var(--space-4);
+    color: var(--text-secondary);
+}
+
+.workspace-card-title {
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    margin-bottom: var(--space-2);
+    line-height: 1.2;
+}
+
+.workspace-card-description {
+    font-size: var(--text-sm);
+    opacity: 0.9;
+    margin-bottom: var(--space-4);
+    line-height: 1.4;
+    flex-grow: 1;
+}
+
+.workspace-card-stats {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: var(--text-xs);
+    opacity: 0.8;
+}
+
+/* Loading States */
+.loading {
+    opacity: 0.6;
+    pointer-events: none;
+    transition: opacity var(--transition-base);
+}
+
+/* Error States */
+.error {
+    border-color: var(--color-error) !important;
+    background-color: #fff5f5 !important;
+}
+
+/* Hidden elements for API calls */
+#enter_workspace_btn,
+#selected_workspace_id,
+#open_notebook_btn,
+#delete_notebook_btn,
+#selected_notebook_id,
+#apply_workspace_color_btn,
+#color_workspace_id_input,
+#color_value_input,
+#selected_workspace_for_color,
+#selected_color {
+    display: none !important;
+}
+
+/* Success States */
+.success {
+    border-color: var(--color-success) !important;
+    background-color: #f0fff4 !important;
 }
 """
 
@@ -882,42 +2080,175 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     current_notebook_id = gr.State("")
     current_notebook_name = gr.State("")
     
-    with gr.Column(visible=True) as login_page:
-        gr.Markdown("# 🔐 Jupyter Agent 2 - Login")
+# Create the interface with authentication and modern design
+with gr.Blocks(css=css, theme=gr.themes.Soft(), title="DataLab - AI-Powered Data Analysis Platform") as demo:
+    # Session state variables
+    session_token = gr.State("")
+    username = gr.State("")
+    is_logged_in = gr.State(False)
+    current_workspace_id = gr.State("")
+    current_workspace_name = gr.State("")
+    current_notebook_id = gr.State("")
+    current_notebook_name = gr.State("")
+    current_language = gr.State("en")
+    
+    with gr.Column(visible=True, elem_classes=["login-container"]) as login_page:
+        # Language selector button - fixed position in top-right
+        gr.HTML('''
+        <div class="language-selector">
+            <button class="language-globe-btn" id="language_toggle" title="Change Language" onclick="console.log('Globe clicked!')">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block;">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="2" y1="12" x2="22" y2="12"></line>
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                </svg>
+            </button>
+        </div>
+        ''')
         
         with gr.Row():
-            with gr.Column(scale=1):
-                pass  # Empty column for centering
-            
-            with gr.Column(scale=2):
-                with gr.Tabs() as auth_tabs:
-                    with gr.Tab("Login"):
-                        gr.Markdown("### Welcome back! Please sign in to your account.")
-                        login_username = gr.Textbox(label="Username", placeholder="Enter your username")
-                        login_password = gr.Textbox(label="Password", type="password", placeholder="Enter your password")
-                        login_btn = gr.Button("Sign In", variant="primary", size="lg")
-                        login_message = gr.Markdown("")
+            # Left side - Brand section
+            with gr.Column(scale=1, elem_classes=["login-left"]):
+                with gr.Column(elem_classes=["brand-section"]):
+                    # Brand logo
+                    gr.HTML('''
+                    <div class="brand-logo">
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 2L2 7v10c0 5.55 3.84 9.95 9 11 5.16-1.05 9-5.45 9-11V7l-10-5z"/>
+                            <path d="m9 12 2 2 4-4" stroke="white" stroke-width="2" fill="none"/>
+                        </svg>
+                    </div>
+                    ''')
                     
-                    with gr.Tab("Register"):
-                        gr.Markdown("### Create a new account to get started.")
-                        reg_username = gr.Textbox(label="Username", placeholder="Choose a username")
-                        reg_password = gr.Textbox(label="Password", type="password", placeholder="Choose a password (min 6 characters)")
-                        reg_confirm_password = gr.Textbox(label="Confirm Password", type="password", placeholder="Confirm your password")
-                        register_btn = gr.Button("Create Account", variant="secondary", size="lg")
-                        register_message = gr.Markdown("")
+                    # Dynamic brand content using i18n
+                    brand_title = gr.HTML(f'<h1 class="brand-title">{t("app.title")}</h1>')
+                    brand_subtitle = gr.HTML(f'<p class="brand-subtitle">{t("app.subtitle")}</p>')
+                    brand_description = gr.HTML(f'<p class="brand-description">{t("app.description")}</p>')
             
-            with gr.Column(scale=1):
-                pass  # Empty column for centering
+            # Right side - Form section
+            with gr.Column(scale=1, elem_classes=["login-right"]):
+                with gr.Column(elem_classes=["form-section"]):
+                    with gr.Tabs() as auth_tabs:
+                        with gr.Tab(t("auth.login.title"), id="login_tab"):
+                            with gr.Column(elem_classes=["form-header"]):
+                                login_title = gr.HTML(f'<h2 class="form-title">{t("auth.login.title")}</h2>')
+                                login_subtitle = gr.HTML(f'<p class="form-subtitle">{t("auth.login.subtitle")}</p>')
+                            
+                            login_username = gr.Textbox(
+                                label=t("auth.login.email_label"),
+                                placeholder=t("auth.login.email_placeholder"),
+                                elem_classes=["modern-input"]
+                            )
+                            login_password = gr.Textbox(
+                                label=t("auth.login.password_label"),
+                                type="password",
+                                placeholder=t("auth.login.password_placeholder"),
+                                elem_classes=["modern-input"]
+                            )
+                            login_btn = gr.Button(
+                                t("auth.login.submit_button"),
+                                variant="primary",
+                                size="lg",
+                                elem_classes=["btn", "btn-primary", "btn-full"]
+                            )
+                            
+                            # Social login placeholder
+                            gr.HTML('''
+                            <div style="margin: 24px 0; text-align: center; position: relative;">
+                                <div style="border-top: 1px solid #e5e7eb; position: relative;">
+                                    <span style="background: white; padding: 0 16px; color: #6b7280; position: absolute; top: -10px; left: 50%; transform: translateX(-50%); font-size: 14px;">or</span>
+                                </div>
+                            </div>
+                            ''')
+                            
+                            google_login_btn = gr.Button(
+                                "🔍 " + t("auth.login.google_login"),
+                                variant="secondary",
+                                size="lg",
+                                elem_classes=["btn", "btn-secondary", "btn-full", "btn-google"]
+                            )
+                            
+                            with gr.Row():
+                                forgot_password_link = gr.HTML(f'<a href="#" class="text-link">{t("auth.login.forgot_password")}</a>')
+                            
+                            login_message = gr.Markdown("", elem_classes=["message"])
+                        
+                        with gr.Tab(t("auth.register.title"), id="register_tab"):
+                            with gr.Column(elem_classes=["form-header"]):
+                                register_title = gr.HTML(f'<h2 class="form-title">{t("auth.register.title")}</h2>')
+                                register_subtitle = gr.HTML(f'<p class="form-subtitle">{t("auth.register.subtitle")}</p>')
+                            
+                            reg_username = gr.Textbox(
+                                label=t("auth.register.username_label"),
+                                placeholder=t("auth.register.username_placeholder"),
+                                elem_classes=["modern-input"]
+                            )
+                            reg_password = gr.Textbox(
+                                label=t("auth.register.password_label"),
+                                type="password",
+                                placeholder=t("auth.register.password_placeholder"),
+                                elem_classes=["modern-input"]
+                            )
+                            reg_confirm_password = gr.Textbox(
+                                label=t("auth.register.confirm_password_label"),
+                                type="password",
+                                placeholder=t("auth.register.confirm_password_placeholder"),
+                                elem_classes=["modern-input"]
+                            )
+                            register_btn = gr.Button(
+                                t("auth.register.submit_button"),
+                                variant="primary",
+                                size="lg",
+                                elem_classes=["btn", "btn-primary", "btn-full"]
+                            )
+                            
+                            # Terms and privacy
+                            gr.HTML(f'''
+                            <p class="terms-text">
+                                {t("auth.register.terms_text")} 
+                                <a href="#" class="text-link">{t("auth.register.terms_link")}</a> 
+                                and 
+                                <a href="#" class="text-link">{t("auth.register.privacy_link")}</a>
+                            </p>
+                            ''')
+                            
+                            register_message = gr.Markdown("", elem_classes=["message"])
+        
+        # Language selection modal
+        with gr.Column(visible=True, elem_classes=["language-modal"]) as language_modal:
+            with gr.Column(elem_classes=["language-modal-content"]):
+                gr.HTML('<h3 class="language-modal-title">Select Language</h3>')
+                with gr.Column(elem_classes=["language-options"]):
+                    for lang_code in get_available_languages():
+                        lang_name = i18n.get_language_name(lang_code)
+                        flag_emoji = {"en": "🇺🇸", "es": "🇪🇸", "pt": "🇧🇷"}.get(lang_code, "🌐")
+                        gr.Button(
+                            f"{flag_emoji} {lang_name}",
+                            elem_classes=["language-option-btn"],
+                            elem_id=f"lang_{lang_code}"
+                        )
+        
+        # Hidden dropdown for language selection trigger
+        with gr.Row(visible=False):
+            language_dropdown = gr.Dropdown(
+                choices=[(i18n.get_language_name(lang), lang) for lang in get_available_languages()],
+                value="en",
+                label="",
+                show_label=False,
+                container=False,
+                visible=True,
+                elem_id="language_dropdown_hidden"
+            )
     
     with gr.Column(visible=False) as main_app:
         # Header with user info and logout
         with gr.Row():
             with gr.Column(scale=3):
-                gr.Markdown("# 🚀 Jupyter Agent 2 - Dashboard")
+                title_markdown = gr.Markdown(f"# 🚀 {t('app.title')} - {t('dashboard.title')}")
             with gr.Column(scale=1):
                 with gr.Row():
                     user_display = gr.Markdown("Welcome!")
-                    logout_btn = gr.Button("Logout", size="sm", variant="secondary")
+                    logout_btn = gr.Button("Logout", size="sm", variant="secondary", elem_classes=["btn", "btn-secondary"])
         
         # Single Content Container - No tabs!
         with gr.Column() as content_container:
@@ -926,15 +2257,9 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             
             # Dashboard View
         with gr.Column(visible=True) as workspace_dashboard:
-            with gr.Row():
-                gr.HTML("""
-                <div class="workspace-header">
-                    <h2>🌟 Good morning</h2>
-                    <p>Find and share actionable insights to make data-driven decisions</p>
-                </div>
-                """)
+            # Remove the "Good morning" header section
             
-            gr.Markdown("### 📊 Your Workspaces")
+            workspaces_title = gr.Markdown(f"### 📁 {t('dashboard.workspaces')}")
             
             # Workspace Cards Container
             workspace_cards = gr.HTML("")
@@ -944,41 +2269,34 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                     workspace_message = gr.Markdown("")
                 with gr.Column(scale=1):
                     with gr.Row():
-                        refresh_workspaces_btn = gr.Button("🔄 Refresh", size="sm")
-                        create_new_workspace_btn = gr.Button("➕ New Workspace", variant="primary", size="sm")
+                        refresh_workspaces_btn = gr.Button(f"🔄 {t('dashboard.refresh')}", size="sm", elem_classes=["btn", "btn-secondary"])
+                        create_new_workspace_btn = gr.Button(f"➕ {t('dashboard.new_workspace')}", variant="primary", size="sm", elem_classes=["btn", "btn-primary"])
         
         # Workspace Detail View
         with gr.Column(visible=False) as workspace_detail:
             with gr.Row():
-                back_to_dashboard_btn = gr.Button("← Back to Dashboard", size="sm")
+                back_to_dashboard_btn = gr.Button("← Back to Dashboard", size="sm", elem_classes=["btn", "btn-secondary"])
                 workspace_detail_title = gr.Markdown("## Workspace Details")
             
-                # Notebooks Section
-                with gr.Group():
-                    gr.Markdown("### 📓 Notebooks in this workspace")
+            # Notebooks Section
+            gr.Markdown("### 📓 Notebooks")
+            
+            # Notebooks Grid (similar to workspace cards)
+            notebooks_list = gr.HTML("")
+            
+            with gr.Row():
+                with gr.Column(scale=2):
+                    notebook_message = gr.Markdown("")
+                with gr.Column(scale=1):
                     with gr.Row():
-                        with gr.Column(scale=2):
-                            notebooks_list = gr.HTML("")
-                        
-                        with gr.Column(scale=1):
-                            with gr.Group(elem_classes=["create-notebook-section"]):
-                                gr.Markdown("### Create New Notebook")
-                                new_notebook_name = gr.Textbox(
-                                    label="Notebook Name", 
-                                    placeholder="My Analysis Notebook"
-                                )
-                                create_notebook_btn = gr.Button("📝 Create Notebook", variant="primary")
-                                notebook_message = gr.Markdown("")
-                                                            
-                                # Temporary debug button
-                                debug_btn = gr.Button("🔍 Debug State", variant="secondary", size="sm")
-                                debug_output = gr.Markdown("")
+                        refresh_notebooks_btn = gr.Button("🔄 Refresh", size="sm", elem_classes=["btn", "btn-secondary"])
+                        create_new_notebook_btn = gr.Button("➕ Create Notebook", variant="primary", size="sm", elem_classes=["btn", "btn-primary"])
                 
                 
         # AI Agent Page (peer level with workspace_detail)
         with gr.Column(visible=False) as ai_agent_page:
             with gr.Row():
-                back_to_notebooks_btn = gr.Button("← Back to Notebooks", size="sm")
+                back_to_notebooks_btn = gr.Button("← Back to Notebooks", size="sm", elem_classes=["btn", "btn-secondary"])
                 gr.Markdown("## 🤖 AI-Powered Jupyter Notebook")
             
             current_notebook_display = gr.HTML("")
@@ -1011,7 +2329,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                     )
                 
                 with gr.Row():
-                    manage_credentials_btn = gr.Button("⚙️ Manage Credentials", variant="secondary", size="sm")
+                    manage_credentials_btn = gr.Button("⚙️ Manage Credentials", variant="secondary", size="sm", elem_classes=["btn", "btn-secondary"])
                 
             
             with gr.Group():
@@ -1024,8 +2342,8 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 files = gr.File(label="Upload files", file_count="multiple")
                 
                 with gr.Row():
-                    generate_btn = gr.Button("🚀 Generate", variant="primary")
-                    clear_btn = gr.Button("🗑️ Clear")
+                    generate_btn = gr.Button("🚀 Generate", variant="primary", elem_classes=["btn", "btn-primary"])
+                    clear_btn = gr.Button("🗑️ Clear", elem_classes=["btn", "btn-secondary"])
             
             with gr.Group():
                 gr.Markdown("#### Results")
@@ -1074,8 +2392,8 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                     )
                     
                     with gr.Row():
-                        cancel_cred_btn = gr.Button("Cancel", variant="secondary")
-                        save_cred_btn = gr.Button("Save Credential", variant="primary")
+                        cancel_cred_btn = gr.Button("Cancel", variant="secondary", elem_classes=["btn", "btn-secondary"])
+                        save_cred_btn = gr.Button("Save Credential", variant="primary", elem_classes=["btn", "btn-primary"])
                     
                     credential_message = gr.Markdown("")
         
@@ -1094,10 +2412,65 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             )
             
             with gr.Row():
-                cancel_create_btn = gr.Button("Cancel", variant="secondary")
-                confirm_create_btn = gr.Button("Create Workspace", variant="primary")
+                cancel_create_btn = gr.Button("Cancel", variant="secondary", elem_classes=["btn", "btn-secondary"])
+                confirm_create_btn = gr.Button("Create Workspace", variant="primary", elem_classes=["btn", "btn-primary"])
             
             create_workspace_message = gr.Markdown("")
+        
+        # Create Notebook Modal
+        with gr.Column(visible=False) as create_notebook_modal:
+            gr.Markdown("## 📓 Create New Notebook")
+            
+            new_notebook_name = gr.Textbox(
+                label="Notebook Name", 
+                placeholder="My Analysis Notebook",
+                elem_classes=["modern-input"]
+            )
+            
+            with gr.Row():
+                cancel_notebook_btn = gr.Button("Cancel", variant="secondary", elem_classes=["btn", "btn-secondary"])
+                confirm_notebook_btn = gr.Button("Create Notebook", variant="primary", elem_classes=["btn", "btn-primary"])
+            
+            create_notebook_message = gr.Markdown("")
+        
+        # Color Picker Modal (must be at root level for proper rendering)
+        color_picker_modal = gr.Column(
+            visible=True, 
+            elem_id="color_picker_modal_container",
+            elem_classes=["color-picker-modal-overlay"]
+        )
+        
+        with color_picker_modal:
+            with gr.Column(elem_classes=["color-picker-content"]):
+                gr.HTML('<h3 class="color-picker-title">Change Workspace Color</h3>')
+                
+                # Color options as individual HTML elements
+                color_buttons_html = '''
+                <div class="color-options">
+                    <div class="color-option" data-color="blue" style="background-color: #3b82f6;" onclick="selectColor('blue')" title="Blue"></div>
+                    <div class="color-option" data-color="green" style="background-color: #10b981;" onclick="selectColor('green')" title="Green"></div>
+                    <div class="color-option" data-color="purple" style="background-color: #8b5cf6;" onclick="selectColor('purple')" title="Purple"></div>
+                    <div class="color-option" data-color="orange" style="background-color: #f59e0b;" onclick="selectColor('orange')" title="Orange"></div>
+                    <div class="color-option" data-color="red" style="background-color: #ef4444;" onclick="selectColor('red')" title="Red"></div>
+                    <div class="color-option" data-color="pink" style="background-color: #ec4899;" onclick="selectColor('pink')" title="Pink"></div>
+                    <div class="color-option" data-color="indigo" style="background-color: #6366f1;" onclick="selectColor('indigo')" title="Indigo"></div>
+                    <div class="color-option" data-color="teal" style="background-color: #14b8a6;" onclick="selectColor('teal')" title="Teal"></div>
+                    <div class="color-option" data-color="yellow" style="background-color: #eab308;" onclick="selectColor('yellow')" title="Yellow"></div>
+                    <div class="color-option" data-color="gray" style="background-color: #6b7280;" onclick="selectColor('gray')" title="Gray"></div>
+                </div>
+                '''
+                
+                gr.HTML(color_buttons_html)
+                
+                with gr.Row():
+                    cancel_color_btn = gr.Button("Cancel", variant="secondary", elem_classes=["btn", "btn-secondary"])
+                    apply_color_btn = gr.Button("Apply Color", variant="primary", elem_classes=["btn", "btn-primary"], elem_id="apply_color_btn")
+                
+                color_picker_message = gr.Markdown("")
+        
+        # Hidden state variables for color picker
+        selected_workspace_for_color = gr.State("")
+        selected_color = gr.State("")
         
         # Hidden elements for operations (rendered but visually hidden via JS)
         with gr.Row(visible=True):
@@ -1106,25 +2479,50 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             open_notebook_btn = gr.Button("Open Notebook", visible=True, elem_id="open_notebook_btn")
             delete_notebook_btn = gr.Button("Delete Notebook", visible=True, elem_id="delete_notebook_btn")
             selected_notebook_id = gr.Textbox("", visible=True, elem_id="selected_notebook_id")
-        
-        gr.Markdown("""
-        <p style="text-align: center; margin-top: 20px;">
-             <img style="max-height:100px; max-width:100%; height:auto;"src="https://huggingface.co/spaces/lvwerra/jupyter-agent-2/resolve/main/powered-by.png" alt="Powered by" />
-        </p>""")
+            # Inputs for color picker API calls - these will be accessible by JavaScript
+            color_workspace_id_input = gr.Textbox("", visible=True, elem_id="color_workspace_id_input")
+            color_value_input = gr.Textbox("", visible=True, elem_id="color_value_input")
+            # Hidden button for color update API calls
+            apply_workspace_color_btn = gr.Button("Apply Workspace Color", visible=True, elem_id="apply_workspace_color_btn")
     
-    # Helper function to generate workspace cards HTML
+    def update_dashboard_content(language):
+        """Update dashboard content based on selected language"""
+        set_language(language)
+        return (
+            f"# 🚀 {t('app.title')} - {t('dashboard.title')}",  # title_markdown
+            f"### 📁 {t('dashboard.workspaces')}",  # workspaces_title
+            f"🔄 {t('dashboard.refresh')}",  # refresh_workspaces_btn
+            f"➕ {t('dashboard.new_workspace')}",  # create_new_workspace_btn
+            language  # current_language state
+        )
+        
+    # Helper functions for i18n updates
+    def update_login_content(language):
+        """Update login page content based on selected language"""
+        set_language(language)
+        return (
+            f'<h1 class="brand-title">{t("app.title")}</h1>',  # brand_title
+            f'<p class="brand-subtitle">{t("app.subtitle")}</p>',  # brand_subtitle 
+            f'<p class="brand-description">{t("app.description")}</p>',  # brand_description
+            f'<h2 class="form-title">{t("auth.login.title")}</h2>',  # login_title
+            f'<p class="form-subtitle">{t("auth.login.subtitle")}</p>',  # login_subtitle
+            f'<h2 class="form-title">{t("auth.register.title")}</h2>',  # register_title
+            f'<p class="form-subtitle">{t("auth.register.subtitle")}</p>',  # register_subtitle
+            language  # current_language state
+        )
     def generate_workspace_cards_html(workspaces):
+        from i18n import t  # Import t function for translations
         print(f"DEBUG: generate_workspace_cards_html called with {len(workspaces) if workspaces else 0} workspaces")  # Debug log
         print(f"DEBUG: workspaces data: {workspaces}")  # Debug log
         
         if not workspaces:
             print("DEBUG: No workspaces found, showing create first workspace card")  # Debug log
-            return '''
+            return f'''
             <div class="workspace-grid">
                 <div class="workspace-card create-workspace-card" data-action="create">
-                    <div style="font-size: 48px; margin-bottom: 16px;">➕</div>
-                    <h3>Create Your First Workspace</h3>
-                    <p>Get started by creating a workspace for your projects</p>
+                    <div style="font-size: 48px; margin-bottom: 16px; color: var(--color-primary-500);">➕</div>
+                    <h3 style="color: var(--text-primary); margin-bottom: 8px;">{t("workspace.create_first")}</h3>
+                    <p style="color: var(--text-muted); margin: 0;">{t("workspace.create_first_desc")}</p>
                 </div>
             </div>
             '''
@@ -1134,21 +2532,25 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         cards_html = '<div class="workspace-grid">'
         
         # Add create new workspace card
-        cards_html += '''
+        cards_html += f'''
         <div class="workspace-card create-workspace-card" data-action="create">
-            <div style="font-size: 48px; margin-bottom: 16px;">➕</div>
-            <h3>New Workspace</h3>
-            <p>Create a new workspace</p>
+            <div style="font-size: 48px; margin-bottom: 16px; color: var(--color-primary-500);">➕</div>
+            <h3 style="color: var(--text-primary); margin-bottom: 8px;">{t("dashboard.new_workspace")}</h3>
+            <p style="color: var(--text-muted); margin: 0;">{t("dashboard.new_workspace_desc")}</p>
         </div>
         '''
         
         # Add existing workspace cards
         for i, ws in enumerate(workspaces):
-            # Determine card style based on workspace name
+            # Determine card style based on workspace name or saved color
             card_class = "default"
-            icon = "📊"
+            icon = "📁"
             
-            if "analytic" in ws['name'].lower() or "data" in ws['name'].lower():
+            # Get saved color or use default based on name
+            workspace_color = ws.get('color', None)
+            if workspace_color:
+                card_class = f"color-{workspace_color}"
+            elif "analytic" in ws['name'].lower() or "data" in ws['name'].lower():
                 card_class = "analytics"
                 icon = "📈"
             elif "marketing" in ws['name'].lower():
@@ -1160,6 +2562,9 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             
             cards_html += f'''
             <div class="workspace-card {card_class}" data-workspace-id="{ws['id']}" data-workspace-name="{ws['name']}">
+                <button class="workspace-edit-btn" data-workspace-id="{ws['id']}" onclick="event.stopPropagation(); showColorPicker('{ws['id']}')" title="{t('workspace.change_color')}">
+                    ✏️
+                </button>
                 <div class="workspace-card-icon">{icon}</div>
                 <div class="workspace-card-title">{ws['name']}</div>
                 <div class="workspace-card-description">{ws['description'][:80]}{'...' if len(ws['description']) > 80 else ''}</div>
@@ -1288,6 +2693,39 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             gr.update(visible=False)   # Hide create modal
         )
     
+    def handle_show_create_notebook_modal():
+        return (
+            gr.update(visible=False),  # Hide workspace detail
+            gr.update(visible=True)    # Show create notebook modal
+        )
+    
+    def handle_cancel_create_notebook():
+        return (
+            gr.update(visible=True),   # Show workspace detail
+            gr.update(visible=False),  # Hide create notebook modal
+            "",  # Clear name
+            ""   # Clear message
+        )
+    
+    def handle_create_notebook(token, workspace_id, notebook_name):
+        print(f"DEBUG: handle_create_notebook called with workspace_id='{workspace_id}', notebook_name='{notebook_name}'")
+        
+        message, notebooks_html = create_notebook_in_workspace(token, workspace_id, notebook_name)
+        print(f"DEBUG: create_notebook_in_workspace returned: message='{message}', html_length={len(notebooks_html) if notebooks_html else 0}")
+        
+        return (
+            gr.update(visible=True),   # Show workspace detail
+            gr.update(visible=False),  # Hide create notebook modal
+            notebooks_html,  # Update notebooks list
+            "",  # Clear name
+            message  # Show message in notebook_message
+        )
+    
+    def handle_refresh_notebooks(token, workspace_id):
+        notebooks = user_manager.get_workspace_notebooks(workspace_id)
+        notebooks_html = generate_notebooks_html(notebooks)
+        return notebooks_html, ""
+    
     # Add event handler for workspace entry
     def handle_workspace_entry(token, workspace_id):
         if not workspace_id:
@@ -1362,6 +2800,37 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         outputs=[notebook_message, notebooks_list]
     )
     
+    # Function to handle workspace color updates via inputs
+    def handle_apply_workspace_color(token, workspace_id, color):
+        """Handle workspace color update with direct inputs"""
+        print(f"DEBUG: Color update called with workspace_id='{workspace_id}', color='{color}'")
+        
+        if not workspace_id or not color:
+            print(f"DEBUG: Missing workspace_id or color")
+            workspaces, _ = get_user_workspaces(token)
+            cards_html = generate_workspace_cards_html(workspaces)
+            return "Missing workspace ID or color", cards_html
+            
+        # Call the update function
+        message, updated_workspaces = update_workspace_color(token, workspace_id, color)
+        print(f"DEBUG: Update result - message: '{message}'")
+
+        # Ensure the second output is rendered HTML, not raw workspace dicts/list
+        cards_html = (
+            generate_workspace_cards_html(updated_workspaces)
+            if isinstance(updated_workspaces, list)
+            else updated_workspaces
+        )
+
+        return message, cards_html
+    
+    # Bind the hidden color update button with the new inputs
+    apply_workspace_color_btn.click(
+        fn=handle_apply_workspace_color,
+        inputs=[session_token, color_workspace_id_input, color_value_input],
+        outputs=[workspace_message, workspace_cards]
+    )
+    
     # Function to clear notebook context when switching tabs or workspaces
     def clear_notebook_context():
         return (
@@ -1370,6 +2839,20 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             "",                       # Clear user_input
             "",                       # Clear current_notebook_id
             ""                        # Clear current_notebook_name
+    )
+    
+    # Language change event - updated to work with hidden dropdown
+    language_dropdown.change(
+        fn=update_login_content,
+        inputs=[language_dropdown],
+        outputs=[brand_title, brand_subtitle, brand_description, login_title, login_subtitle, register_title, register_subtitle, current_language]
+    )
+    
+    # Update dashboard content when language changes (if in main app)
+    language_dropdown.change(
+        fn=update_dashboard_content,
+        inputs=[language_dropdown],
+        outputs=[title_markdown, workspaces_title, refresh_workspaces_btn, create_new_workspace_btn, current_language]
     )
     
     # Bind authentication events
@@ -1429,37 +2912,30 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     )
     
     # Notebook management
-    create_notebook_btn.click(
-        fn=create_notebook_in_workspace,
+    create_new_notebook_btn.click(
+        fn=handle_show_create_notebook_modal,
+        outputs=[workspace_detail, create_notebook_modal]
+    )
+    
+    cancel_notebook_btn.click(
+        fn=handle_cancel_create_notebook,
+        outputs=[workspace_detail, create_notebook_modal, new_notebook_name, create_notebook_message]
+    )
+    
+    confirm_notebook_btn.click(
+        fn=handle_create_notebook,
         inputs=[session_token, current_workspace_id, new_notebook_name],
-        outputs=[notebook_message, notebooks_list]
+        outputs=[workspace_detail, create_notebook_modal, notebooks_list, new_notebook_name, notebook_message]
+    )
+    
+    refresh_notebooks_btn.click(
+        fn=handle_refresh_notebooks,
+        inputs=[session_token, current_workspace_id],
+        outputs=[notebooks_list, notebook_message]
     )
     
     # Test function to check current state
-    def debug_current_state(session_token, current_workspace_id, notebook_name):
-        """Debug function to check current application state"""
-        print(f"\n=== DEBUG CURRENT STATE ===")
-        print(f"Session token: {session_token[:16] if session_token else 'None'}...")
-        print(f"Current workspace ID: '{current_workspace_id}'")
-        print(f"Notebook name: '{notebook_name}'")
-        
-        is_valid, username = validate_session(session_token)
-        print(f"Session valid: {is_valid}, Username: {username}")
-        
-        if current_workspace_id:
-            workspace = user_manager.get_workspace(current_workspace_id, username)
-            print(f"Workspace found: {workspace.name if workspace else 'None'}")
-        
-        print(f"===========================\n")
-        return f"Debug: session_valid={is_valid}, workspace_id='{current_workspace_id}', notebook_name='{notebook_name}'"
-    
     # Debug button binding
-    debug_btn.click(
-        fn=debug_current_state,
-        inputs=[session_token, current_workspace_id, new_notebook_name],
-        outputs=[debug_output]
-    )
-    
     # Hidden notebook operations
     def handle_open_notebook(token, workspace_id, notebook_id):
         message, dashboard_visibility, workspace_detail_visibility, ai_agent_page_visibility, notebook_context, contextual_prompt, notebook_name = open_notebook(token, workspace_id, notebook_id)
@@ -1798,6 +3274,11 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         
         // Add event listener for workspace card clicks with more specific targeting
         document.addEventListener('click', function(event) {
+            // Skip if clicking notebook cards - let handleNotebookButtonClick handle it
+            if (event.target.closest('.notebook-card')) {
+                console.log('Click on notebook card - letting handleNotebookButtonClick handle it');
+                return;
+            }
             // Skip if clicking inside create-notebook-section - let Gradio handle it
             if (event.target.closest('.create-notebook-section')) {
                 console.log('Click inside create-notebook-section - ignoring for Gradio');
@@ -1817,6 +3298,10 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         // Ignore clicks on specific buttons and inputs to prevent interference with Gradio events
         if (event.target.classList.contains('hidden-workspace-enter-btn') || 
             event.target.id === 'enter_workspace_btn' ||
+            event.target.id === 'language_toggle' ||
+            event.target.closest('#language_toggle') ||
+            event.target.classList.contains('language-globe-btn') ||
+            event.target.closest('.language-globe-btn') ||
             event.target.classList.contains('notebook-btn') ||
             event.target.classList.contains('open-btn') ||
             event.target.classList.contains('delete-btn') ||
@@ -1927,16 +3412,66 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     function handleNotebookButtonClick(event) {
         console.log('handleNotebookButtonClick triggered', event.target); // Debug log
         
+        // Ignore language globe button clicks
+        if (event.target.id === 'language_toggle' ||
+            event.target.closest('#language_toggle') ||
+            event.target.classList.contains('language-globe-btn') ||
+            event.target.closest('.language-globe-btn')) {
+            console.log('Ignoring language button click');
+            return;
+        }
+        
+        // Check if clicking on a notebook card
+        const notebookCard = event.target.closest('.notebook-card');
+        if (notebookCard) {
+            console.log('Notebook card clicked');
+            
+            // Handle create new notebook card
+            if (notebookCard.dataset.action === 'create') {
+                console.log('Create notebook card clicked');
+                const createBtn = document.querySelector('button[data-testid="create_new_notebook_btn"]') || 
+                                 Array.from(document.querySelectorAll('button')).find(btn => 
+                                    btn.textContent.includes('Create Notebook') && !btn.classList.contains('notebook-btn'));
+                if (createBtn) {
+                    console.log('Found create notebook button, clicking...');
+                    createBtn.click();
+                } else {
+                    console.log('Create notebook button not found');
+                }
+                return;
+            }
+            
+            // If clicking on an action button inside the card, handle it
+            if (event.target.classList.contains('notebook-btn')) {
+                console.log('Processing notebook action button inside card');
+                event.stopPropagation(); 
+                event.preventDefault();
+                // Continue to the button handling logic below
+            } else {
+                // Clicking anywhere else on the card (not the create card, not action buttons) = open the notebook
+                const notebookId = notebookCard.dataset.notebookId;
+                if (notebookId) {
+                    console.log('Opening notebook from card click:', notebookId);
+                    // Find the Open button and trigger it
+                    const openBtn = notebookCard.querySelector('.open-btn');
+                    if (openBtn) {
+                        openBtn.click();
+                    }
+                }
+                return;
+            }
+        }
+        
         // Only handle buttons with notebook-btn class (Open/Delete notebook buttons)
         if (!event.target.classList.contains('notebook-btn')) {
             console.log('Not a notebook-btn, ignoring');
             return;
         }
         
-        // Don't handle the Create Notebook button - let Gradio handle it
-        if (event.target.textContent.includes('Create Notebook') || 
-            event.target.id === 'create_notebook_btn' ||
-            event.target.classList.contains('create-notebook-btn')) {
+        // Don't handle the modal Create Notebook button - let Gradio handle it
+        if (event.target.textContent.includes('Create Notebook') && 
+            !event.target.classList.contains('open-btn') &&
+            !event.target.classList.contains('delete-btn')) {
             console.log('Create notebook button - letting Gradio handle it');
             return;
         }
@@ -2112,6 +3647,316 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             });
         }
     }
+    
+    // Language Globe Button Functionality
+    let languageButtonSetup = false;
+    function setupLanguageGlobeButton() {
+        const globeBtn = document.getElementById('language_toggle');
+        const languageModal = document.querySelector('.language-modal');
+        const hiddenDropdown = document.getElementById('language_dropdown_hidden');
+        
+        // Skip if already set up or elements not found
+        if (!globeBtn || !languageModal || languageButtonSetup) {
+            return;
+        }
+        
+        console.log('Setting up language globe button functionality');
+        languageButtonSetup = true;
+        
+        // Globe button click handler - use capture phase to prevent other handlers
+        globeBtn.addEventListener('click', function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                console.log('Globe button clicked! Showing language modal');
+                
+                // Show the modal
+                languageModal.classList.add('active');
+                languageModal.style.display = 'flex';
+                
+                // Focus first language option for accessibility
+                const firstOption = languageModal.querySelector('.language-option-btn');
+                if (firstOption) {
+                    setTimeout(() => firstOption.focus(), 100);
+                }
+            });
+            
+            // Language option buttons click handlers
+            const languageOptions = languageModal.querySelectorAll('.language-option-btn');
+            languageOptions.forEach(btn => {
+                btn.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    
+                    // Extract language code from button ID (e.g., "lang_en" -> "en")
+                    const langCode = btn.id.replace('lang_', '');
+                    console.log('Language selected:', langCode);
+                    
+                    // Update hidden dropdown to trigger Gradio language change
+                    if (hiddenDropdown) {
+                        // Find the correct choice value for the dropdown
+                        const dropdownOptions = hiddenDropdown.querySelectorAll('option');
+                        for (let option of dropdownOptions) {
+                            if (option.value === langCode) {
+                                hiddenDropdown.value = langCode;
+                                // Trigger change event to notify Gradio
+                                const changeEvent = new Event('change', { bubbles: true });
+                                hiddenDropdown.dispatchEvent(changeEvent);
+                                break;
+                            }
+                        }
+                    }
+                    
+                    // Hide the modal
+                    languageModal.classList.remove('active');
+                    languageModal.style.display = 'none';
+                });
+            });
+            
+            // Modal backdrop click handler
+            languageModal.addEventListener('click', function(e) {
+                // Only close if clicking on the backdrop (not the modal content)
+                if (e.target === languageModal) {
+                    console.log('Modal backdrop clicked, hiding language modal');
+                    languageModal.classList.remove('active');
+                    languageModal.style.display = 'none';
+                }
+            });
+            
+            // Escape key handler for modal
+            document.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape' && languageModal.classList.contains('active')) {
+                    console.log('Escape key pressed, hiding language modal');
+                    languageModal.classList.remove('active');
+                    languageModal.style.display = 'none';
+                }
+            });
+        }
+    }
+    
+    // Color Picker Functionality
+    let currentWorkspaceId = null;
+    let selectedColor = null;
+    
+    window.showColorPicker = function(workspaceId) {
+        console.log('Showing color picker for workspace:', workspaceId);
+        currentWorkspaceId = workspaceId;
+        
+        // Search for modal immediately - it should be in DOM now
+        const modal = document.querySelector('#color_picker_modal_container') || 
+                     document.querySelector('[data-testid="color_picker_modal_container"]') ||
+                     document.querySelector('.color-picker-modal-overlay');
+        
+        console.log('Found modal:', modal);
+        if (modal) {
+            // Show modal by adding the show class and setting display
+            modal.classList.add('show');
+            modal.style.display = 'flex';
+            modal.style.position = 'fixed';
+            modal.style.top = '0';
+            modal.style.left = '0';
+            modal.style.width = '100vw';
+            modal.style.height = '100vh';
+            modal.style.background = 'rgba(0, 0, 0, 0.5)';
+            modal.style.alignItems = 'center';
+            modal.style.justifyContent = 'center';
+            modal.style.zIndex = '1000';
+            modal.style.backdropFilter = 'blur(4px)';
+            console.log('Modal should now be visible');
+        } else {
+            console.error('Color picker modal not found! Available elements:');
+            console.log('IDs:', Array.from(document.querySelectorAll('[id]')).map(el => el.id));
+            console.log('Classes with color:', Array.from(document.querySelectorAll('[class*="color"]')).map(el => el.className));
+        }
+    };
+    
+    window.selectColor = function(colorName) {
+        console.log('Color selected:', colorName);
+        selectedColor = colorName;
+        
+        // Update visual selection
+        const colorOptions = document.querySelectorAll('.color-option');
+        colorOptions.forEach(option => {
+            option.classList.remove('selected');
+            if (option.dataset.color === colorName) {
+                option.classList.add('selected');
+            }
+        });
+    };
+    
+    function hideColorPicker() {
+        const modal = document.querySelector('#color_picker_modal_container') || 
+                     document.querySelector('[data-testid="color_picker_modal_container"]') ||
+                     document.querySelector('.color-picker-modal-overlay');
+        if (modal) {
+            modal.classList.remove('show');
+            modal.style.display = 'none';
+        }
+        
+        // Reset selection
+        const colorOptions = document.querySelectorAll('.color-option');
+        colorOptions.forEach(option => option.classList.remove('selected'));
+        
+        currentWorkspaceId = null;
+        selectedColor = null;
+    }
+    
+    function applyWorkspaceColor() {
+        if (currentWorkspaceId && selectedColor) {
+            console.log('Applying color', selectedColor, 'to workspace', currentWorkspaceId);
+            
+            // Find the workspace card and update its color class immediately for UI feedback
+            const workspaceCard = document.querySelector(`[data-workspace-id="${currentWorkspaceId}"]`);
+            if (workspaceCard) {
+                // Remove existing color classes
+                const colorClasses = ['analytics', 'marketing', 'sales', 'default', 
+                    'color-blue', 'color-green', 'color-purple', 'color-orange', 
+                    'color-red', 'color-pink', 'color-indigo', 'color-teal', 
+                    'color-yellow', 'color-gray'];
+                
+                colorClasses.forEach(cls => workspaceCard.classList.remove(cls));
+                
+                // Add new color class
+                workspaceCard.classList.add(`color-${selectedColor}`);
+                console.log(`Workspace ${currentWorkspaceId} color updated to ${selectedColor}`);
+            }
+            
+            // Set the values in the hidden input fields
+            const workspaceIdInput = document.querySelector('#color_workspace_id_input textarea, #color_workspace_id_input input');
+            const colorInput = document.querySelector('#color_value_input textarea, #color_value_input input');
+            
+            if (workspaceIdInput && colorInput) {
+                console.log('Setting input values and triggering API call...');
+                workspaceIdInput.value = currentWorkspaceId;
+                colorInput.value = selectedColor;
+                
+                // Trigger change events to update Gradio state
+                const triggerEvents = ['input', 'change'];
+                triggerEvents.forEach(evtName => {
+                    workspaceIdInput.dispatchEvent(new Event(evtName, { bubbles: true }));
+                    colorInput.dispatchEvent(new Event(evtName, { bubbles: true }));
+                });
+                
+                // Wait a bit for the state to update, then trigger the button
+                setTimeout(() => {
+                    const applyColorButton = document.querySelector('#apply_workspace_color_btn');
+                    if (applyColorButton) {
+                        console.log('Clicking apply color button...');
+                        applyColorButton.click();
+                    } else {
+                        console.log('Apply color button not found');
+                    }
+                }, 100);
+            } else {
+                console.log('Input fields not found');
+                console.log('Looking for:', '#color_workspace_id_input input', '#color_value_input input');
+                console.log('Available inputs:', Array.from(document.querySelectorAll('input')).map(i => i.id || i.parentElement.id));
+            }
+            
+            hideColorPicker();
+        }
+    }
+    
+    // Setup color picker event handlers
+    function setupColorPicker() {
+        // Use multiple selectors to find modal
+        const modal = document.querySelector('#color_picker_modal_container') || 
+                     document.querySelector('[data-testid="color_picker_modal_container"]') ||
+                     document.querySelector('.color-picker-modal-overlay');
+        
+        if (!modal) {
+            console.log('Color picker modal not found during setup, will retry later');
+            // Log available elements for debugging
+            console.log('Available IDs:', Array.from(document.querySelectorAll('[id]')).map(el => el.id));
+            console.log('Available color-related classes:', Array.from(document.querySelectorAll('[class*="color"]')).map(el => el.className));
+            return false; // Indicate setup failed
+        }
+        
+        console.log('Color picker modal found during setup:', modal);
+        
+        // Cancel button
+        const cancelBtn = modal.querySelector('.btn-secondary');
+        if (cancelBtn) {
+            // Remove existing listener to prevent duplicates
+            cancelBtn.removeEventListener('click', hideColorPicker);
+            cancelBtn.addEventListener('click', hideColorPicker);
+            console.log('Cancel button handler set up');
+        } else {
+            console.log('Cancel button not found in modal');
+        }
+        
+        // Apply button
+        const applyBtn = modal.querySelector('.btn-primary');
+        if (applyBtn) {
+            // Remove existing listener to prevent duplicates
+            applyBtn.removeEventListener('click', applyWorkspaceColor);
+            applyBtn.addEventListener('click', applyWorkspaceColor);
+            console.log('Apply button handler set up');
+        } else {
+            console.log('Apply button not found in modal');
+        }
+        
+        // Modal backdrop click
+        modal.removeEventListener('click', modalBackdropHandler); // Remove existing
+        modal.addEventListener('click', modalBackdropHandler);
+        
+        // Escape key (only set up once globally)
+        if (!window.colorPickerEscapeHandlerSet) {
+            document.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape') {
+                    const currentModal = document.querySelector('#color_picker_modal_container.show') || 
+                                       document.querySelector('.color-picker-modal-overlay.show');
+                    if (currentModal) {
+                        hideColorPicker();
+                    }
+                }
+            });
+            window.colorPickerEscapeHandlerSet = true;
+        }
+        
+        console.log('Color picker event handlers set up successfully');
+        return true; // Indicate setup succeeded
+    }
+    
+    // Separate backdrop handler function to avoid duplicates
+    function modalBackdropHandler(e) {
+        if (e.target === e.currentTarget) {
+            hideColorPicker();
+        }
+    }
+    
+    // Setup color picker - try immediately and then retry if needed
+    let colorPickerSetupSuccess = setupColorPicker();
+    
+    // Retry setup after DOM changes, but only if not already successful
+    const colorPickerObserver = new MutationObserver(function(mutations) {
+        if (!colorPickerSetupSuccess) {
+            colorPickerSetupSuccess = setupColorPicker();
+        }
+    });
+    
+    colorPickerObserver.observe(document.body, {
+        childList: true,
+        subtree: true
+    });
+    
+    // Also try again after a short delay in case of timing issues
+    setTimeout(() => {
+        if (!colorPickerSetupSuccess) {
+            console.log('Retrying color picker setup after delay...');
+            colorPickerSetupSuccess = setupColorPicker();
+        }
+    }, 1000);
+    
+    // Setup language functionality
+    setupLanguageGlobeButton();
+    
+    // Try again after a delay if not successful
+    setTimeout(() => {
+        if (!languageButtonSetup) {
+            setupLanguageGlobeButton();
+        }
+    }, 1000);
     
     // Set up modal handlers
     setupModalHandlers();

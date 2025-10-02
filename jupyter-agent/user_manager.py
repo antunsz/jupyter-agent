@@ -38,11 +38,14 @@ class Workspace:
     owner: str
     created_at: str
     updated_at: str
+    color: Optional[str] = 'default'
     notebooks: List[str] = None
     
     def __post_init__(self):
         if self.notebooks is None:
             self.notebooks = []
+        if self.color is None:
+            self.color = 'default'
 
 
 @dataclass
@@ -330,7 +333,7 @@ class UserManager:
                     # Query with access control
                     result = session.execute(
                         text("""
-                            SELECT id, name, description, owner_id, owner_username, created_at, updated_at
+                            SELECT id, name, description, color, owner_id, owner_username, created_at, updated_at
                             FROM workspaces 
                             WHERE id = :workspace_id AND owner_username = :username
                         """),
@@ -340,7 +343,7 @@ class UserManager:
                     # Query without access control
                     result = session.execute(
                         text("""
-                            SELECT id, name, description, owner_id, owner_username, created_at, updated_at
+                            SELECT id, name, description, color, owner_id, owner_username, created_at, updated_at
                             FROM workspaces 
                             WHERE id = :workspace_id
                         """),
@@ -367,6 +370,7 @@ class UserManager:
                     name=result.name,
                     description=result.description or '',
                     owner=result.owner_username,  # Map owner_username to owner field
+                    color=result.color or 'default',  # Include color field
                     created_at=result.created_at.isoformat() if result.created_at else datetime.now().isoformat(),
                     updated_at=result.updated_at.isoformat() if result.updated_at else datetime.now().isoformat(),
                     notebooks=notebook_ids
@@ -380,12 +384,20 @@ class UserManager:
             print(f"DEBUG: Exception in get_workspace: {e}")
             return None
     
-    def update_workspace(self, workspace_id: str, name: str = None, description: str = None) -> bool:
+    def update_workspace(self, workspace_id: str, name: str = None, description: str = None, color: str = None) -> bool:
         """Update workspace details"""
         try:
-            return self.db_manager.update_workspace(workspace_id, name, description)
+            return self.db_manager.update_workspace(workspace_id, name, description, color)
         except Exception as e:
             logger.error(f"Failed to update workspace {workspace_id}: {e}")
+            return False
+    
+    def update_workspace_color(self, workspace_id: str, color: str) -> bool:
+        """Update workspace color"""
+        try:
+            return self.db_manager.update_workspace_color(workspace_id, color)
+        except Exception as e:
+            logger.error(f"Failed to update workspace color {workspace_id}: {e}")
             return False
     
     def delete_workspace(self, workspace_id: str) -> bool:
