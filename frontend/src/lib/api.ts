@@ -12,6 +12,7 @@ import type {
   AIProvider,
   AIExecuteRequest,
   AIExecuteResponse,
+  NotebookContent,
 } from '@/types';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000';
@@ -100,6 +101,10 @@ export const notebookAPI = {
   
   get: async (id: string): Promise<Notebook> => {
     const response = await api.get(`/api/notebooks/${id}`);
+    return response.data;
+  },
+  getContent: async (id: string): Promise<NotebookContent> => {
+    const response = await api.get(`/api/notebooks/${id}/content`);
     return response.data;
   },
   

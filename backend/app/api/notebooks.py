@@ -6,11 +6,17 @@ from sqlalchemy.orm import Session
 from typing import List
 from datetime import datetime
 import uuid
-import os
 
 from app.dependencies import get_db, get_current_user
 from app.models_db import User, Workspace, Notebook
 from app import schemas
+from app.config import settings
+from app.notebook_storage import (
+    delete_notebook_files,
+    load_notebook_html,
+    load_notebook_json,
+    save_notebook_files,
+)
 
 router = APIRouter(prefix="/api/notebooks", tags=["Notebooks"])
 
@@ -65,20 +71,34 @@ async def create_notebook(
             detail="We couldn't find that workspace. It may have been deleted or you don't have access to it."
         )
     
-    # Create file path
-    file_path = f"workspaces/{workspace_id}/{notebook_data.name}.ipynb"
-    
-    # Create notebook
+    # Create notebook record
     new_notebook = Notebook(
         name=notebook_data.name,
         workspace_id=workspace_id,
-        file_path=file_path
+        file_path="",
     )
-    
+
     db.add(new_notebook)
     db.commit()
     db.refresh(new_notebook)
-    
+
+    # Persist empty notebook structure and update file path (after ID exists)
+    empty_notebook = {
+        "cells": [],
+        "metadata": {
+            "kernelspec": {"name": "python3", "language": "python", "display_name": "Python 3"},
+            "language_info": {"name": "python", "version": "3.12"},
+        },
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+
+    save_notebook_files(workspace_id, new_notebook.id, empty_notebook, "")
+
+    new_notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{workspace_id}/{new_notebook.id}.ipynb"
+    db.commit()
+    db.refresh(new_notebook)
+
     return new_notebook
 
 
@@ -129,9 +149,7 @@ async def update_notebook(
     # Update fields
     if notebook_data.name is not None:
         notebook.name = notebook_data.name
-        # Update file path to match new name
-        notebook.file_path = f"workspaces/{notebook.workspace_id}/{notebook_data.name}.ipynb"
-    
+
     db.commit()
     db.refresh(notebook)
     
@@ -156,7 +174,79 @@ async def delete_notebook(
             detail="We couldn't find that notebook. It may have been deleted or you don't have access to it."
         )
     
+    delete_notebook_files(notebook.workspace_id, notebook.id)
+
     db.delete(notebook)
     db.commit()
     
     return None
+
+
+@router.get("/{notebook_id}/content", response_model=schemas.NotebookContentResponse)
+async def get_notebook_content(
+    notebook_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Return persisted notebook JSON and HTML."""
+    notebook = db.query(Notebook).join(Workspace).filter(
+        Notebook.id == notebook_id,
+        Workspace.owner_id == current_user.id
+    ).first()
+
+    if not notebook:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="We couldn't find that notebook. It may have been deleted or you don't have access to it."
+        )
+
+    try:
+        notebook_json = load_notebook_json(notebook.workspace_id, notebook.id)
+    except FileNotFoundError:
+        notebook_json = {
+            "cells": [],
+            "metadata": {},
+            "nbformat": 4,
+            "nbformat_minor": 5,
+        }
+
+    notebook_html = load_notebook_html(notebook.workspace_id, notebook.id)
+
+    return schemas.NotebookContentResponse(
+        notebook_json=notebook_json,
+        notebook_html=notebook_html,
+    )
+
+
+@router.put("/{notebook_id}/content", response_model=schemas.NotebookContentResponse)
+async def update_notebook_content(
+    notebook_id: uuid.UUID,
+    content: schemas.NotebookContentResponse,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Persist notebook notebook_json/html payload."""
+    notebook = db.query(Notebook).join(Workspace).filter(
+        Notebook.id == notebook_id,
+        Workspace.owner_id == current_user.id
+    ).first()
+
+    if not notebook:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="We couldn't find that notebook. It may have been deleted or you don't have access to it."
+        )
+
+    save_notebook_files(
+        notebook.workspace_id,
+        notebook.id,
+        content.notebook_json,
+        content.notebook_html,
+    )
+
+    notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{notebook.workspace_id}/{notebook.id}.ipynb"
+
+    notebook.last_accessed = datetime.utcnow()
+    db.commit()
+
+    return content

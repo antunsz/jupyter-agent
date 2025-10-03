@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     # Jupyter
     TMP_DIR: str = "/tmp/jupyter-agent"
     SANDBOX_TIMEOUT: int = 300
+
+    # MinIO
+    MINIO_ENDPOINT: str
+    MINIO_ACCESS_KEY: str
+    MINIO_SECRET_KEY: str
+    MINIO_BUCKET_NAME: str = "notebooks"
+    MINIO_SECURE: bool = False
     
     # AI Providers (optional defaults)
     DEFAULT_PROVIDER: str = "openai"

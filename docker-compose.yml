@@ -24,6 +24,22 @@ services:
     networks:
       - jupyter-agent-network
 
+  minio:
+    image: minio/minio:RELEASE.2024-09-22T00-33-43Z
+    container_name: jupyter-agent-minio
+    command: server /data --console-address ":9001"
+    restart: unless-stopped
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - jupyter-agent-network
+
   # FastAPI Backend
   backend:
     build:
@@ -40,12 +56,19 @@ services:
       - ACCESS_TOKEN_EXPIRE_MINUTES=1440
       - TMP_DIR=/tmp/jupyter-agent
       - DEBUG=False
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_BUCKET_NAME=notebooks
+      - MINIO_SECURE=false
     volumes:
       - ./backend/app:/app/app  # Hot reload in development
       - jupyter_tmp:/tmp/jupyter-agent
     depends_on:
       postgres:
         condition: service_healthy
+      minio:
+        condition: service_started
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -75,3 +98,4 @@ networks:
 volumes:
   postgres_data:
   jupyter_tmp:
+  minio_data:

@@ -4,11 +4,12 @@ Um agente de IA avançado para execução interativa de código Jupyter com inte
 
 ## ✨ Características Principais
 
-- 🤖 **Múltiplos Provedores de IA**: OpenAI, Anthropic, Google AI, Cohere, Ollama, Azure OpenAI e Hugging Face
+- 🤖 **Múltiplos Provedores de IA**: OpenAI, Anthropic, Google AI, Cohere, Ollama, Azure OpenAI e Hugging Face (modelos carregados dinamicamente a partir da API)
 - 📓 **Jupyter Integrado**: Execução de código Python em ambiente isolado com visualizações interativas
 - 👥 **Sistema Multiusuário**: Autenticação segura, workspaces individuais e sessões persistentes
 - 🔐 **Gerenciamento de Credenciais**: Armazenamento seguro de API keys por usuário com interface web
 - 🐘 **PostgreSQL Backend**: Performance superior com transações ACID e escalabilidade enterprise
+- 🪣 **Storage S3-compatível (MinIO)**: Persistência de notebooks em bucket dedicado com console administrativo integrado
 - 🎨 **Interface Moderna**: UI responsiva construída com Gradio e navegação otimizada
 - 📊 **Visualizações Avançadas**: Suporte completo a matplotlib, plotly, seaborn e mais
 - 🐳 **Docker Ready**: Containerização completa com orquestração automática
@@ -54,7 +55,8 @@ jupyter-agent-2/                    # 📂 Root do Repositório
 ├─ 💾 DADOS PERSISTENTES
 │  ├── user_data/                   # Dados legados JSON (para migração)
 │  ├── tmp/                         # Notebooks temporários
-│  └── postgres_data/               # Volume PostgreSQL (Docker)
+│  ├── postgres_data/               # Volume PostgreSQL (Docker)
+│  └── minio_data/                  # Storage MinIO com notebooks persistidos
 │
 └─ 📖 DOCUMENTAÇÃO
    └── README.md                    # Este arquivo (documentação completa)
@@ -114,8 +116,8 @@ http://localhost:7860
 ### **Opção 2: Docker Compose Direto**
 
 ```bash
-# Produção (PostgreSQL + App)
-docker-compose up -d
+# Produção (PostgreSQL + MinIO + App)
+docker-compose up -d --build
 
 # Desenvolvimento (com hot-reload)
 docker-compose -f docker-compose.dev.yml up -d
@@ -197,6 +199,13 @@ AZURE_OPENAI_API_VERSION=2024-02-15-preview
 
 # Ollama (Local LLM)
 OLLAMA_BASE_URL=http://localhost:11434
+
+# MinIO (persistência de notebooks)
+MINIO_ENDPOINT=http://localhost:9000
+MINIO_ACCESS_KEY=minioadmin
+MINIO_SECRET_KEY=minioadmin
+MINIO_BUCKET_NAME=notebooks
+MINIO_SECURE=false
 ```
 
 ### **🤖 Provedores de IA Suportados**
@@ -256,7 +265,7 @@ docker-compose exec postgres psql -U jupyter_user -d jupyter_agent -c "SELECT co
 - ✅ **Bibliotecas Científicas**: NumPy, Pandas, Matplotlib, Plotly, Seaborn
 - ✅ **Visualizações Interativas**: Gráficos embedded na interface
 - ✅ **Download de Notebooks**: Export completo com resultados
-- ✅ **Histórico de Execução**: Preservação do estado entre sessões
+- ✅ **Histórico de Execução**: Preservação do estado entre sessões com armazenamento S3-compatível
 
 ### **🎨 Interface de Usuário**
 - ✅ **Design Responsivo**: Funciona em desktop, tablet e mobile
@@ -271,10 +280,11 @@ docker-compose exec postgres psql -U jupyter_user -d jupyter_agent -c "SELECT co
 
 #### **Produção** (`docker-compose.yml`)
 ```bash
-docker-compose up -d
+docker-compose up -d --build
 
 # Features:
 # - PostgreSQL persistente
+# - MinIO com console web (http://localhost:9001, usuário/senha minioadmin)
 # - Container otimizado
 # - Health checks
 # - Restart automático
@@ -302,6 +312,9 @@ docker-compose ps                    # Status dos serviços
 docker-compose logs -f               # Logs em tempo real
 docker-compose restart jupyter-agent # Restart apenas da app
 docker-compose down -v               # Parar e limpar volumes
+
+# Console MinIO
+open http://localhost:9001           # Acessar console web (minioadmin / minioadmin)
 
 # === POSTGRESQL ===
 # Conectar ao banco

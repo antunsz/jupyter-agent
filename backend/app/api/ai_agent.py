@@ -4,24 +4,27 @@ AI Agent execution endpoints
 from fastapi import APIRouter, Depends, HTTPException, status, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from typing import Optional, Dict
 import uuid
 import json
 import os
 import asyncio
+from datetime import datetime
+from typing import Dict, Any
 
 from app.dependencies import get_db, get_current_user
 from app.models_db import User, UserCredential, Notebook
 from app import schemas
+from app.config import settings
 from app.ai_config import config_manager, AIProvider, PROVIDER_CONFIGS
 from app.local_jupyter import create_sandbox
 from app.utils import run_interactive_notebook
 from app.jupyter_handler import JupyterNotebook
+from app.notebook_storage import save_notebook_files
 
 router = APIRouter(prefix="/api/ai", tags=["AI Agent"])
 
 # Store active sandboxes per session
-SANDBOXES: Dict[str, any] = {}
+SANDBOXES: Dict[str, Any] = {}
 
 
 @router.get("/providers", response_model=list[schemas.AIProvider])
@@ -157,22 +160,29 @@ If you need to install additional packages:
             }
         
         # Save notebook if notebook_id provided
-        if request.notebook_id:
+        if request.notebook_id and final_result:
             notebook = db.query(Notebook).filter(
-                Notebook.id == request.notebook_id
+                Notebook.id == request.notebook_id,
+                Notebook.workspace.has(owner_id=current_user.id)
             ).first()
             if notebook:
-                # Save notebook data to file
-                import json
-                with open(f"{session_tmp_dir}/jupyter-agent.ipynb", 'w') as f:
-                    json.dump(notebook_data, f, indent=2)
-        
+                save_notebook_files(
+                    notebook.workspace_id,
+                    notebook.id,
+                    notebook_data,
+                    final_result.get("notebook_html", ""),
+                )
+
+                notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{notebook.workspace_id}/{notebook.id}.ipynb"
+
+                notebook.last_accessed = datetime.utcnow()
+                db.commit()
+
         return final_result
         
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Execution error: {str(e)}"
         )
 
 
@@ -201,6 +211,14 @@ async def websocket_endpoint(
             provider = data.get("provider", "openai")
             model = data.get("model", "gpt-4o-mini")
             credential_id = data.get("credential_id")
+            notebook_id_str = data.get("notebook_id")
+            target_notebook = None
+            if notebook_id_str:
+                try:
+                    notebook_uuid = uuid.UUID(notebook_id_str)
+                    target_notebook = db.query(Notebook).filter(Notebook.id == notebook_uuid).first()
+                except ValueError:
+                    target_notebook = None
             
             if not user_input:
                 await websocket.send_json({
@@ -276,6 +294,7 @@ If you need to install additional packages:
             try:
                 print(f"[WS] Starting notebook execution")
                 last_html = ""
+                last_notebook_data = None
                 
                 for notebook_html, notebook_data, messages in run_interactive_notebook(
                     litellm_config, message_history, sbx
@@ -291,11 +310,25 @@ If you need to install additional packages:
                             }
                         })
                         last_html = notebook_html
+                        last_notebook_data = notebook_data
                         # Small delay to allow frontend to update
                         await asyncio.sleep(0.1)
                 
                 # Send completion
                 print(f"[WS] Execution complete, sending done")
+                if target_notebook and last_notebook_data is not None:
+                    save_notebook_files(
+                        target_notebook.workspace_id,
+                        target_notebook.id,
+                        last_notebook_data,
+                        last_html,
+                    )
+
+                    target_notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{target_notebook.workspace_id}/{target_notebook.id}.ipynb"
+                    target_notebook.last_accessed = datetime.utcnow()
+                    db.commit()
+                    db.refresh(target_notebook)
+
                 await websocket.send_json({
                     "type": "done",
                     "data": {

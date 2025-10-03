@@ -2,16 +2,6 @@ import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { aiAPI, credentialAPI } from '@/lib/api';
 
-const PROVIDER_MODELS: Record<string, string[]> = {
-  openai: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'],
-  anthropic: ['claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022', 'claude-3-opus-20240229'],
-  google: ['gemini-2.0-flash-exp', 'gemini-1.5-pro', 'gemini-1.5-flash'],
-  cohere: ['command-r-plus', 'command-r', 'command'],
-  huggingface: ['Qwen/Qwen2.5-Coder-32B-Instruct', 'meta-llama/Llama-3.3-70B-Instruct'],
-  ollama: ['llama3.2', 'qwen2.5-coder', 'deepseek-r1'],
-  azure: ['gpt-4o', 'gpt-4-turbo'],
-};
-
 interface AIProviderSelectorProps {
   provider: string;
   model: string;
@@ -41,26 +31,34 @@ export default function AIProviderSelector({
     queryFn: () => credentialAPI.list(provider),
   });
 
-  const availableModels = PROVIDER_MODELS[provider] || [];
+  const { data: modelResponse } = useQuery({
+    queryKey: ['aiModels', provider],
+    queryFn: () => aiAPI.listModels(provider),
+    enabled: Boolean(provider),
+  });
+
+  const availableModels = modelResponse?.models ?? [];
 
   // Auto-select default credential when provider changes
   useEffect(() => {
-    if (credentials && credentials.length > 0) {
-      const defaultCred = credentials.find((c) => c.is_default);
-      if (defaultCred) {
-        onCredentialChange(defaultCred.id);
-      } else {
-        onCredentialChange(credentials[0].id);
-      }
+    if (!credentials || credentials.length === 0) {
+      return;
     }
-  }, [provider, credentials]);
+    const defaultCred = credentials.find((c) => c.is_default) ?? credentials[0];
+    if (defaultCred.id !== credentialId) {
+      onCredentialChange(defaultCred.id);
+    }
+  }, [provider, credentials, credentialId, onCredentialChange]);
 
   // Auto-select first model when provider changes
   useEffect(() => {
-    if (availableModels.length > 0 && !availableModels.includes(model)) {
+    if (availableModels.length === 0) {
+      return;
+    }
+    if (!availableModels.includes(model)) {
       onModelChange(availableModels[0]);
     }
-  }, [provider]);
+  }, [provider, availableModels, model, onModelChange]);
 
   return (
     <div className="space-y-4">

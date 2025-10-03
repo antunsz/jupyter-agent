@@ -2,7 +2,7 @@
 Pydantic schemas for request/response validation
 """
 from pydantic import BaseModel, Field, validator
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 import uuid
 
@@ -118,6 +118,12 @@ class NotebookResponse(NotebookBase):
     
     class Config:
         from_attributes = True
+
+
+class NotebookContentResponse(BaseModel):
+    """Full notebook payload with persisted artifacts"""
+    notebook_json: Dict[str, Any]
+    notebook_html: str = ""
 
 
 # ============================================================================

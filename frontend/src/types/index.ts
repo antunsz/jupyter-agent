@@ -50,7 +50,6 @@ export interface Notebook {
   id: string;
   name: string;
   workspace_id: string;
-  file_path: string;
   created_at: string;
   updated_at: string;
   last_accessed?: string;
@@ -98,7 +97,11 @@ export interface AIExecuteRequest {
 export interface AIExecuteResponse {
   notebook_html: string;
   message_history: any[];
-  notebook_path: string;
+}
+
+export interface NotebookContent {
+  notebook_json: Record<string, any>;
+  notebook_html: string;
 }
 
 export const WORKSPACE_COLORS = [

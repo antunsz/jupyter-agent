@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notebookAPI } from '@/lib/api';
 import { formatDateTime } from '@/lib/utils';
 import type { AIExecuteRequest } from '@/types';
@@ -25,9 +25,17 @@ export default function NotebookPage() {
   const [output, setOutput] = useState('');
   const [executionMode, setExecutionMode] = useState<'generating' | 'executing' | 'done'>('done');
 
+  const queryClient = useQueryClient();
+
   const { data: notebook } = useQuery({
     queryKey: ['notebook', notebookId],
     queryFn: () => notebookAPI.get(notebookId!),
+    enabled: !!notebookId,
+  });
+
+  const { data: notebookContent } = useQuery({
+    queryKey: ['notebookContent', notebookId],
+    queryFn: () => notebookAPI.getContent(notebookId!),
     enabled: !!notebookId,
   });
 
@@ -44,6 +52,7 @@ export default function NotebookPage() {
             provider: data.provider,
             model: data.model,
             credential_id: data.credential_id,
+            notebook_id: data.notebook_id,
           }));
         };
         
@@ -85,6 +94,9 @@ export default function NotebookPage() {
     },
     onSuccess: () => {
       setInput(''); // Clear input after successful execution
+      if (notebookId) {
+        queryClient.invalidateQueries({ queryKey: ['notebookContent', notebookId] });
+      }
     },
     onError: () => {
       setExecutionMode('done');
@@ -118,6 +130,17 @@ export default function NotebookPage() {
       handleExecute();
     }
   };
+
+  useEffect(() => {
+    if (executionMode !== 'done') {
+      return;
+    }
+    if (notebookContent?.notebook_html) {
+      setOutput(notebookContent.notebook_html);
+    } else if (!notebookContent?.notebook_html) {
+      setOutput('');
+    }
+  }, [notebookContent, executionMode]);
 
   return (
     <div className="min-h-screen bg-gray-50">
