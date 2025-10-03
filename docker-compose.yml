@@ -1,4 +1,8 @@
+# Docker Compose for Refactored React + FastAPI Architecture
+version: '3.8'
+
 services:
+  # PostgreSQL Database (unchanged from original)
   postgres:
     image: postgres:15-alpine
     container_name: jupyter-agent-postgres
@@ -20,48 +24,47 @@ services:
     networks:
       - jupyter-agent-network
 
-  jupyter-agent:
+  # FastAPI Backend
+  backend:
     build:
-      context: ./jupyter-agent
+      context: ./backend
       dockerfile: Dockerfile
-    container_name: jupyter-agent-2
-    ports:
-      - "7860:7860"
-    volumes:
-      # Persist user data
-      - ./user_data:/app/user_data
-      # Persist temporary notebooks
-      - ./tmp:/app/tmp
-      # Optional: bind mount for development
-      # - .:/app
-    environment:
-      - PYTHONPATH=/app
-      - GRADIO_SERVER_NAME=0.0.0.0
-      - GRADIO_SERVER_PORT=7860
-      # Use /tmp inside container instead of bind mount to avoid permission issues
-      - TMP_DIR=/tmp/jupyter-agent
-      # Database configuration
-      - DATABASE_URL=postgresql://jupyter_user:jupyter_password@postgres:5432/jupyter_agent
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_NAME=jupyter_agent
-      - DB_USER=jupyter_user
-      - DB_PASSWORD=jupyter_password
-      # Optional: Set default credentials via environment
-      # - OPENAI_API_KEY=your_openai_key_here
-      # - ANTHROPIC_API_KEY=your_anthropic_key_here
-      # - DEFAULT_PROVIDER=openai
-      # - DEFAULT_MODEL=gpt-4o-mini
+    container_name: jupyter-agent-backend
     restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://jupyter_user:jupyter_password@postgres:5432/jupyter_agent
+      - SECRET_KEY=your-secret-key-change-in-production
+      - JWT_ALGORITHM=HS256
+      - ACCESS_TOKEN_EXPIRE_MINUTES=1440
+      - TMP_DIR=/tmp/jupyter-agent
+      - DEBUG=False
+    volumes:
+      - ./backend/app:/app/app  # Hot reload in development
+      - jupyter_tmp:/tmp/jupyter-agent
     depends_on:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:7860/"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 60s
+    networks:
+      - jupyter-agent-network
+
+  # React Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: jupyter-agent-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
     networks:
       - jupyter-agent-network
 
@@ -69,8 +72,6 @@ networks:
   jupyter-agent-network:
     driver: bridge
 
-# Volumes for data persistence
 volumes:
   postgres_data:
-  user_data:
-  tmp_data:
+  jupyter_tmp:
