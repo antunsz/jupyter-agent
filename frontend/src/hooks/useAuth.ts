@@ -63,6 +63,13 @@ export function useAuth() {
       queryClient.clear();
       navigate('/login');
     },
+    onError: () => {
+      // Even if the API call fails (e.g., token already invalid), 
+      // still clear local state and redirect
+      logoutStore();
+      queryClient.clear();
+      navigate('/login');
+    },
   });
 
   return {

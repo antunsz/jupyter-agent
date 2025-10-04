@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { notebookAPI } from '@/lib/api';
+import { attachmentAPI, notebookAPI } from '@/lib/api';
 import { formatDateTime } from '@/lib/utils';
-import type { AIExecuteRequest } from '@/types';
+import type { AIExecuteRequest, AttachmentDescriptor } from '@/types';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import AIProviderSelector from '@/components/notebook/AIProviderSelector';
 import CredentialManager from '@/components/notebook/CredentialManager';
 import NotebookRenderer from '@/components/notebook/NotebookRenderer';
+import AttachmentUploader from '@/components/notebook/AttachmentUploader';
 
 export default function NotebookPage() {
   const { notebookId } = useParams<{ notebookId: string }>();
   
   // UI State
   const [showCredentialManager, setShowCredentialManager] = useState(false);
-  const [files, setFiles] = useState<File[]>([]);
+  const [attachments, setAttachments] = useState<AttachmentDescriptor[]>([]);
   
   // AI Configuration State
   const [provider, setProvider] = useState('openai');
@@ -39,9 +41,52 @@ export default function NotebookPage() {
     enabled: !!notebookId,
   });
 
-  const executeMutation = useMutation({
+  const { data: fetchedAttachments = [], isLoading: isLoadingAttachments } = useQuery({
+    queryKey: ['attachments', notebookId],
+    queryFn: () => attachmentAPI.list(notebookId!),
+    enabled: !!notebookId,
+  });
+
+  useEffect(() => {
+    setAttachments(fetchedAttachments);
+  }, [fetchedAttachments]);
+
+  const uploadMutation = useMutation<AttachmentDescriptor[], Error, File[]>({
+    mutationFn: async (files: File[]) => {
+      if (!notebookId) {
+        throw new Error('Notebook ID is required to upload attachments');
+      }
+      return attachmentAPI.upload(notebookId, files);
+    },
+    onSuccess: (uploaded: AttachmentDescriptor[]) => {
+      setAttachments((prev: AttachmentDescriptor[]) => {
+        const existingIds = new Set(prev.map((item) => item.upload_id));
+        const merged = [...prev];
+        uploaded.forEach((item) => {
+          if (!existingIds.has(item.upload_id)) {
+            merged.push(item);
+          }
+        });
+        return merged;
+      });
+    },
+  });
+
+  const removeMutation = useMutation<string, Error, string>({
+    mutationFn: async (uploadId: string) => {
+      if (!notebookId) {
+        throw new Error('Notebook ID is required to remove attachments');
+      }
+      await attachmentAPI.remove(notebookId, uploadId);
+      return uploadId;
+    },
+    onSuccess: (removedId: string) => {
+      setAttachments((prev: AttachmentDescriptor[]) => prev.filter((item) => item.upload_id !== removedId));
+    },
+  });
+
+  const executeMutation = useMutation<unknown, Error, AIExecuteRequest>({
     mutationFn: async (data: AIExecuteRequest) => {
-      // Use WebSocket for live streaming
       return new Promise((resolve, reject) => {
         const ws = new WebSocket(`ws://localhost:8000/api/ai/ws/${Date.now()}`);
         
@@ -53,31 +98,36 @@ export default function NotebookPage() {
             model: data.model,
             credential_id: data.credential_id,
             notebook_id: data.notebook_id,
+            attachment_keys: data.attachment_keys,
           }));
         };
         
-        ws.onmessage = (event) => {
-          const message = JSON.parse(event.data);
+        ws.onmessage = (event: MessageEvent) => {
+          const message = JSON.parse(event.data) as {
+            type: 'notebook_update' | 'done' | 'error';
+            data: { notebook_html?: string; mode?: string; message?: string };
+          };
           console.log('WebSocket message:', message.type);
           
           if (message.type === 'notebook_update') {
             // Live update - show notebook as it's being created
-            setOutput(message.data.notebook_html);
-            setExecutionMode(message.data.mode || 'generating');
+            setOutput(message.data.notebook_html || '');
+            const mode = message.data.mode as 'generating' | 'executing' | 'done' | undefined;
+            setExecutionMode(mode || 'generating');
           } else if (message.type === 'done') {
             // Final result
-            setOutput(message.data.notebook_html);
+            setOutput(message.data.notebook_html || '');
             setExecutionMode('done');
             ws.close();
             resolve(message.data);
           } else if (message.type === 'error') {
             setExecutionMode('done');
             ws.close();
-            reject(new Error(message.data.message));
+            reject(new Error(message.data.message || 'Unknown error'));
           }
         };
         
-        ws.onerror = (error) => {
+        ws.onerror = (error: Event) => {
           console.error('WebSocket error:', error);
           setExecutionMode('done');
           reject(new Error('WebSocket connection failed'));
@@ -93,39 +143,34 @@ export default function NotebookPage() {
       setOutput('');
     },
     onSuccess: () => {
-      setInput(''); // Clear input after successful execution
+      setInput('');
       if (notebookId) {
+        queryClient.invalidateQueries({ queryKey: ['attachments', notebookId] });
         queryClient.invalidateQueries({ queryKey: ['notebookContent', notebookId] });
       }
     },
-    onError: () => {
+    onError: (error: Error) => {
       setExecutionMode('done');
+      console.error('Error executing AI:', error);
     },
   });
 
   const handleExecute = () => {
     if (!input.trim()) return;
-    
-    const fileNames = files.map((f) => f.name);
-    
+
+    const attachmentKeys = attachments.map((attachment: AttachmentDescriptor) => attachment.object_name);
+
     executeMutation.mutate({
       user_input: input,
       notebook_id: notebookId,
       provider,
       model,
       credential_id: credentialId || undefined,
-      files: fileNames.length > 0 ? fileNames : undefined,
+      attachment_keys: attachmentKeys.length > 0 ? attachmentKeys : undefined,
     });
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      setFiles(Array.from(e.target.files));
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    // Ctrl/Cmd + Enter to execute
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       handleExecute();
     }
@@ -225,23 +270,23 @@ export default function NotebookPage() {
                 </div>
 
                 {/* File Upload */}
-                <div>
-                  <label className="block text-sm font-medium mb-2">
-                    Upload Files (Optional)
-                  </label>
-                  <input
-                    type="file"
-                    multiple
-                    onChange={handleFileSelect}
-                    className="w-full px-3 py-2 border rounded-lg"
-                    disabled={executeMutation.isPending}
-                  />
-                  {files.length > 0 && (
-                    <div className="mt-2 text-sm text-gray-600">
-                      {files.length} file(s) selected: {files.map((f) => f.name).join(', ')}
-                    </div>
-                  )}
-                </div>
+                <AttachmentUploader
+                  attachments={attachments}
+                  onUpload={async (files) => {
+                    await uploadMutation.mutateAsync(files);
+                  }}
+                  onRemove={async (uploadId) => {
+                    await removeMutation.mutateAsync(uploadId);
+                  }}
+                  disabled={
+                    executeMutation.isPending ||
+                    uploadMutation.isPending ||
+                    removeMutation.isPending ||
+                    isLoadingAttachments ||
+                    !notebookId
+                  }
+                  isUploading={uploadMutation.isPending}
+                />
 
                 {/* Error Display */}
                 {executeMutation.error && (

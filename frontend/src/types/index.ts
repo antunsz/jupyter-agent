@@ -92,6 +92,7 @@ export interface AIExecuteRequest {
   model: string;
   credential_id?: string;
   files?: string[];
+  attachment_keys?: string[];
 }
 
 export interface AIExecuteResponse {
@@ -102,6 +103,19 @@ export interface AIExecuteResponse {
 export interface NotebookContent {
   notebook_json: Record<string, any>;
   notebook_html: string;
+}
+
+export interface AttachmentDescriptor {
+  upload_id: string;
+  object_name: string;
+  original_name: string;
+  stored_name: string;
+  content_type?: string;
+  size: number;
+}
+
+export interface AttachmentUploadResponse {
+  attachments: AttachmentDescriptor[];
 }
 
 export const WORKSPACE_COLORS = [

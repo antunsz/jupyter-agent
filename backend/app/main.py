@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 import logging
 
 from app.config import settings
-from app.api import auth, workspaces, notebooks, credentials, ai_agent
+from app.api import auth, workspaces, notebooks, credentials, ai_agent, attachments
 
 # Configure logging
 logging.basicConfig(
@@ -65,6 +65,7 @@ app.include_router(workspaces.router)
 app.include_router(notebooks.router)
 app.include_router(credentials.router)
 app.include_router(ai_agent.router)
+app.include_router(attachments.router)
 
 
 # Global exception handler

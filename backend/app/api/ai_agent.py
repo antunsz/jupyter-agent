@@ -20,6 +20,7 @@ from app.local_jupyter import create_sandbox
 from app.utils import run_interactive_notebook
 from app.jupyter_handler import JupyterNotebook
 from app.notebook_storage import save_notebook_files
+from app.attachment_storage import ensure_attachments
 
 router = APIRouter(prefix="/api/ai", tags=["AI Agent"])
 
@@ -212,6 +213,7 @@ async def websocket_endpoint(
             model = data.get("model", "gpt-4o-mini")
             credential_id = data.get("credential_id")
             notebook_id_str = data.get("notebook_id")
+            attachment_keys = data.get("attachment_keys", [])
             target_notebook = None
             if notebook_id_str:
                 try:
@@ -270,17 +272,40 @@ async def websocket_endpoint(
             session_tmp_dir = os.path.join(tmp_dir, session_id)
             os.makedirs(session_tmp_dir, exist_ok=True)
             
+            # Download attachments if provided
+            attachment_dir = os.path.join(session_tmp_dir, 'attachments')
+            attachment_files = []
+            if attachment_keys:
+                try:
+                    print(f"[WS] Downloading {len(attachment_keys)} attachments")
+                    downloaded = ensure_attachments(attachment_keys, attachment_dir)
+                    attachment_files = downloaded
+                    print(f"[WS] Downloaded {len(downloaded)} attachments to {attachment_dir}")
+                except Exception as e:
+                    print(f"[WS] Error downloading attachments: {str(e)}")
+                    await websocket.send_json({
+                        "type": "error",
+                        "data": {"message": f"Failed to download attachments: {str(e)}"}
+                    })
+                    continue
+            
             if session_id not in SANDBOXES:
                 SANDBOXES[session_id] = create_sandbox(session_tmp_dir)
             sbx = SANDBOXES[session_id]
             
             # Initialize messages with system prompt
-            system_prompt = """You are a coding agent with access to a Jupyter Kernel. 
+            attachment_info = ""
+            if attachment_files:
+                attachment_info = "\n\nUploaded files available in './attachments/' directory:\n"
+                for att in attachment_files:
+                    attachment_info += f"- {att.original_name} (path: {att.local_path})\n"
+            
+            system_prompt = f"""You are a coding agent with access to a Jupyter Kernel. 
 When possible break down tasks step-by-step.
 Available packages: pandas, numpy, matplotlib, seaborn, plotly, scikit-learn, and more.
 If you need to install additional packages:
 1. install uv first with `pip install uv` 
-2. then use uv to install the package with `uv pip install PACKAGE_NAME --system`.
+2. then use uv to install the package with `uv pip install PACKAGE_NAME --system`.{attachment_info}
 """
             message_history = [
                 {"role": "system", "content": system_prompt},

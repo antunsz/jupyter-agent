@@ -186,7 +186,8 @@ class AIExecuteRequest(BaseModel):
     provider: str = Field(..., min_length=1)
     model: str = Field(..., min_length=1)
     credential_id: Optional[uuid.UUID] = None
-    files: Optional[List[str]] = None
+    files: Optional[List[str]] = None  # Deprecated: use attachment_keys
+    attachment_keys: Optional[List[str]] = None
 
 
 class AIExecuteResponse(BaseModel):
@@ -217,6 +218,28 @@ class WSNotebookUpdate(BaseModel):
     """WebSocket notebook update"""
     notebook_html: str
     mode: str  # 'generating', 'executing', 'done'
+
+
+# ============================================================================
+# Attachment Schemas
+# ============================================================================
+
+
+class AttachmentDescriptor(BaseModel):
+    """Stored attachment metadata"""
+
+    upload_id: uuid.UUID
+    object_name: str
+    original_name: str
+    stored_name: str
+    content_type: Optional[str] = None
+    size: int
+
+
+class AttachmentUploadResponse(BaseModel):
+    """Response for attachment upload operations"""
+
+    attachments: List[AttachmentDescriptor]
 
 
 # ============================================================================

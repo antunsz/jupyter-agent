@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import type {
   User,
   AuthResponse,
@@ -7,26 +7,34 @@ import type {
   WorkspaceUpdate,
   Notebook,
   NotebookCreate,
+  NotebookContent,
   Credential,
   CredentialCreate,
   AIProvider,
   AIExecuteRequest,
   AIExecuteResponse,
-  NotebookContent,
+  AttachmentUploadResponse,
 } from '@/types';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000';
 
 // Create axios instance
-export const api = axios.create({
+const api = axios.create({
   baseURL: API_BASE_URL,
 });
 
 // Add auth token to requests
-api.interceptors.request.use((config) => {
+api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = localStorage.getItem('token');
   if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+    if (!config.headers) {
+      config.headers = new AxiosHeaders();
+    }
+    if (typeof (config.headers as AxiosHeaders).set === 'function') {
+      (config.headers as AxiosHeaders).set('Authorization', `Bearer ${token}`);
+    } else {
+      (config.headers as Record<string, string>).Authorization = `Bearer ${token}`;
+    }
   }
   return config;
 });
@@ -57,6 +65,32 @@ export const authAPI = {
   
   logout: async (): Promise<void> => {
     await api.post('/api/auth/logout');
+  },
+};
+
+export const attachmentAPI = {
+  async list(notebookId: string) {
+    const response = await api.get<AttachmentUploadResponse>(`/api/attachments/notebooks/${notebookId}`);
+    return response.data.attachments;
+  },
+  async upload(notebookId: string, files: File[]) {
+    const formData = new FormData();
+    files.forEach((file) => formData.append('files', file));
+
+    const response = await api.post<AttachmentUploadResponse>(
+      `/api/attachments/notebooks/${notebookId}`,
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      }
+    );
+
+    return response.data.attachments;
+  },
+  async remove(notebookId: string, uploadId: string) {
+    await api.delete(`/api/attachments/notebooks/${notebookId}/${uploadId}`);
   },
 };
 

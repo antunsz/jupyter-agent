@@ -6,14 +6,14 @@ This module provides a local Python execution environment that mimics the E2B ex
 import sys
 import io
 import traceback
-import contextlib
 import subprocess
 import tempfile
 import os
 import json
 import base64
-from typing import Dict, List, Any, Optional
-from dataclasses import dataclass
+from typing import Any, Dict, Optional, List
+from dataclasses import dataclass, field
+
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend
 import matplotlib.pyplot as plt
@@ -21,14 +21,14 @@ import matplotlib.pyplot as plt
 
 @dataclass
 class ExecutionLogs:
-    """Container for execution logs"""
-    stdout: List[str]
-    stderr: List[str]
+    """Logs from code execution"""
+    stdout: List[str] = field(default_factory=list)
+    stderr: List[str] = field(default_factory=list)
 
 
 @dataclass
 class ExecutionError:
-    """Container for execution errors"""
+    """Error from code execution"""
     name: str
     value: str
     traceback: str
@@ -36,26 +36,20 @@ class ExecutionError:
 
 @dataclass
 class ExecutionResult:
-    """Container for execution results"""
+    """Result from code execution"""
     text: Optional[str] = None
-    html: Optional[str] = None
     png: Optional[str] = None
-    svg: Optional[str] = None
-    jpeg: Optional[str] = None
-    pdf: Optional[str] = None
-    latex: Optional[str] = None
-    json: Optional[str] = None
-    javascript: Optional[str] = None
+    html: Optional[str] = None
     is_main_result: bool = False
 
 
 @dataclass
 class Execution:
-    """Container for complete execution information"""
+    """Execution result container"""
+    execution_count: int
     logs: ExecutionLogs
-    error: Optional[ExecutionError]
     results: List[ExecutionResult]
-    execution_count: Optional[int] = None
+    error: Optional[ExecutionError] = None
 
 
 class LocalJupyterKernel:
@@ -64,9 +58,8 @@ class LocalJupyterKernel:
     def __init__(self):
         self.execution_count = 0
         self.namespace = {}
-        # Initialize with common imports
         self._initialize_namespace()
-    
+
     def _initialize_namespace(self):
         """Initialize the execution namespace with common imports"""
         init_code = """
