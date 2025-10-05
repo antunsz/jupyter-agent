@@ -234,16 +234,107 @@ TIMEOUT_HTML = """
 # Improved CSS with accessibility considerations
 custom_css = """
 <style type="text/css">
+/* Global layout tightening */
+body {
+    padding: 0 !important;
+    margin: 0 !important;
+}
+
+.container,
+#notebook,
+#notebook-container {
+    max-width: 100% !important;
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+    margin: 0 auto !important;
+}
+
+.row {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+}
+
+[class*="col-"] {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+}
+
+/* Notebook cell spacing */
+div.cell {
+    margin: 12px 0 !important;
+    padding: 12px 14px !important;
+    border-radius: 8px !important;
+    box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.12) !important;
+}
+
+div.cell:first-of-type {
+    margin-top: 0 !important;
+}
+
+div.cell .inner_cell {
+    padding: 0 !important;
+}
+
+div.prompt_container {
+    padding: 0 !important;
+    margin-right: 6px !important;
+}
+
+div.prompt {
+    min-width: 4.5ex !important;
+    padding: 0.3em !important;
+    margin: 0 !important;
+}
+
+/* Input/Output blocks */
+div.input_area {
+    padding: 10px 12px !important;
+    margin: 0 !important;
+    border-radius: 6px !important;
+    background-color: #f9fafb !important;
+    border: 1px solid rgba(148, 163, 184, 0.25) !important;
+}
+
+div.output_wrapper,
+div.output {
+    margin: 8px 0 !important;
+    padding: 0 !important;
+}
+
+div.output_area {
+    padding: 8px 10px !important;
+    margin: 0 !important;
+    border-radius: 6px !important;
+    background-color: white !important;
+    border: 1px solid rgba(148, 163, 184, 0.18) !important;
+}
+
+div.output_subarea {
+    margin: 0 !important;
+    padding: 4px 0 !important;
+}
+
+.text_cell_render,
+.rendered_html,
+.rendered_text {
+    margin: 0 !important;
+    padding: 8px 2px !important;
+}
+
 /* Code font size - respects user's zoom preferences */
-.highlight pre, .highlight code,
-div.input_area pre, div.output_area pre {
+.highlight pre,
+.highlight code,
+div.input_area pre,
+div.output_area pre {
     font-size: 0.85rem !important;
     line-height: 1.4 !important;
     font-family: var(--font-mono, 'SF Mono', Monaco, 'Cascadia Code', monospace) !important;
+    margin: 0 !important;
 }
 
 /* Fix prompt truncation */
-.jp-InputPrompt, .jp-OutputPrompt {
+.jp-InputPrompt,
+.jp-OutputPrompt {
     text-overflow: clip !important;
 }
 
@@ -258,6 +349,67 @@ div.input_area pre, div.output_area pre {
 /* Improve readability of status messages */
 .status-text {
     color: var(--text-secondary, #374151) !important;
+}
+
+/* Reduce spacing inside markdown lists & paragraphs */
+.text_cell_render p {
+    margin: 0 0 0.65em 0 !important;
+}
+
+.text_cell_render ul,
+.text_cell_render ol {
+    margin: 0 0 0.65em 1.2em !important;
+}
+
+.text_cell_render ul:last-child,
+.text_cell_render ol:last-child,
+.text_cell_render p:last-child {
+    margin-bottom: 0 !important;
+}
+
+/* Tighten table spacing */
+.rendered_html table {
+    margin-bottom: 0.75rem !important;
+}
+
+.rendered_html table td,
+.rendered_html table th {
+    padding: 0.35rem 0.55rem !important;
+}
+
+/* Hide empty content divs that create blank space */
+.text_cell_render div:empty,
+.rendered_html div:empty {
+    display: none !important;
+}
+
+/* Remove margins from divs that only contain whitespace or empty children */
+.text_cell_render div:not(:has(*:not(:empty))):not(:has(img)):not(:has(svg)) {
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+/* Specifically target empty divs with inline margin styles */
+.text_cell_render div[style*="margin-bottom"]:empty {
+    display: none !important;
+}
+
+/* Collapse whitespace-only text nodes */
+.text_cell_render > div:only-child:empty {
+    display: none !important;
+}
+
+/* Remove spacing from cells with only header divs but no content */
+.text_cell_render:has(> div[style*="display: flex"]):not(:has(> div:not([style*="display: flex"]):not(:empty))) {
+    min-height: 0 !important;
+    padding: 4px 2px !important;
+}
+
+/* Hide notebook cells flagged as empty by the client renderer */
+div.cell[data-empty-cell="true"] {
+    display: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
 }
 </style>
 """
@@ -317,7 +469,8 @@ class JupyterNotebook:
             message = messages[i]
             
             if message["role"] == "system":
-                self.add_markdown(message["content"], "system")
+                # Skip system messages - don't render them in the notebook
+                pass
                 
             elif message["role"] == "user":
                 self.add_markdown(message["content"], "user")

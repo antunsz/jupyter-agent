@@ -45,7 +45,60 @@ export default function NotebookRenderer({ html, mode = 'done' }: NotebookRender
       img, canvas, svg {
         max-width: 100%;
       }
+
+      /* Hide cells marked as empty by the detection logic */
+      div.cell[data-empty-cell="true"] {
+        display: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: 0 !important;
+        overflow: hidden !important;
+      }
     `;
+
+    const markEmptyCells = (root: ShadowRoot) => {
+      const meaningfulSelectors = [
+        'img',
+        'svg',
+        'canvas',
+        'video',
+        'audio',
+        'iframe',
+        'pre',
+        'code',
+        'table',
+        'math',
+        'blockquote',
+      ].join(',');
+
+      root.querySelectorAll<HTMLDivElement>('div.cell').forEach((cell) => {
+        cell.removeAttribute('data-empty-cell');
+
+        const textRender = cell.querySelector<HTMLElement>(
+          '.text_cell_render, .rendered_html, .rendered_text',
+        );
+
+        if (!textRender) {
+          return;
+        }
+
+        const clone = textRender.cloneNode(true) as HTMLElement;
+
+        clone.querySelectorAll<HTMLElement>('div[style*="display: flex"]').forEach((el) => {
+          el.remove();
+        });
+
+        if (clone.querySelector(meaningfulSelectors)) {
+          return;
+        }
+
+        const trimmedText = clone.textContent?.replace(/\u00A0/g, ' ').trim() ?? '';
+
+        if (trimmedText.length === 0) {
+          cell.setAttribute('data-empty-cell', 'true');
+        }
+      });
+    };
 
     // Clear existing content
     while (shadowRoot.firstChild) {
@@ -62,6 +115,7 @@ export default function NotebookRenderer({ html, mode = 'done' }: NotebookRender
     template.innerHTML = html || '';
 
     shadowRoot.appendChild(template.content.cloneNode(true));
+    markEmptyCells(shadowRoot);
 
     if (mode !== 'done') {
       host.scrollTop = host.scrollHeight;

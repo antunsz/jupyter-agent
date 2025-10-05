@@ -40,6 +40,13 @@ class ExecutionResult:
     text: Optional[str] = None
     png: Optional[str] = None
     html: Optional[str] = None
+    svg: Optional[str] = None
+    jpeg: Optional[str] = None
+    pdf: Optional[str] = None
+    latex: Optional[str] = None
+    json: Optional[str] = None
+    javascript: Optional[str] = None
+    markdown: Optional[str] = None
     is_main_result: bool = False
 
 
@@ -97,7 +104,12 @@ from typing import *
     def set_working_directory(self, working_dir: str):
         """Set the working directory for code execution"""
         try:
-            self.namespace['os'].chdir(working_dir)
+            # Change the actual process working directory
+            os.chdir(working_dir)
+            # Also update it in the namespace for consistency
+            if 'os' in self.namespace:
+                # Re-import os in the namespace to reflect the new cwd
+                exec("import os", self.namespace)
             print(f"[DEBUG] Kernel working directory set to: {working_dir}")
         except Exception as e:
             print(f"[DEBUG] Failed to set working directory: {e}")
@@ -129,24 +141,98 @@ from typing import *
                 sys.stdout = stdout_capture
                 sys.stderr = stderr_capture
                 
-                # Clear any existing matplotlib figures
-                plt.clf()
+                # Clear any existing matplotlib figures to prevent stale captures
+                plt.close('all')
                 
-                # Compile and execute
-                compiled_code = compile(code, '<string>', 'exec')
-                exec(compiled_code, self.namespace)
+                # Try to evaluate as expression first (to capture return value)
+                result_value = None
+                try:
+                    # Try compiling as eval (single expression)
+                    compiled_code = compile(code, '<string>', 'eval')
+                    result_value = eval(compiled_code, self.namespace)
+                    # Store in _ for compatibility
+                    self.namespace['_'] = result_value
+                except SyntaxError:
+                    # If that fails, try to execute and capture last expression
+                    # Split into lines and check if last line is an expression
+                    lines = code.strip().split('\n')
+                    if lines:
+                        # Try to evaluate the last line separately
+                        last_line = lines[-1].strip()
+                        other_lines = '\n'.join(lines[:-1]) if len(lines) > 1 else ''
+                        
+                        # Execute all lines except the last
+                        if other_lines:
+                            compiled_code = compile(other_lines, '<string>', 'exec')
+                            exec(compiled_code, self.namespace)
+                        
+                        # Try to evaluate the last line
+                        if last_line:
+                            try:
+                                compiled_last = compile(last_line, '<string>', 'eval')
+                                result_value = eval(compiled_last, self.namespace)
+                                self.namespace['_'] = result_value
+                            except SyntaxError:
+                                # Last line is a statement, not an expression
+                                compiled_last = compile(last_line, '<string>', 'exec')
+                                exec(compiled_last, self.namespace)
+                
+                # If we got a result value, convert it to string representation
+                # Skip None values as they're not useful output
+                if result_value is not None:
+                    # Check for HTML representation first (DataFrames, etc.)
+                    if hasattr(result_value, '_repr_html_'):
+                        try:
+                            html_repr = result_value._repr_html_()
+                            result_str = str(result_value) if not hasattr(result_value, 'to_string') else result_value.to_string()
+                            results.append(ExecutionResult(
+                                html=html_repr,
+                                text=result_str,
+                                is_main_result=True
+                            ))
+                        except Exception:
+                            # Fallback to text representation
+                            result_str = repr(result_value)
+                            results.append(ExecutionResult(
+                                text=result_str,
+                                is_main_result=True
+                            ))
+                    else:
+                        # Regular text output
+                        result_str = repr(result_value)
+                        # For pandas objects without HTML repr
+                        if hasattr(result_value, 'to_string'):
+                            result_str = result_value.to_string()
+                        
+                        results.append(ExecutionResult(
+                            text=result_str,
+                            is_main_result=True
+                        ))
                 
                 # Check for matplotlib figures
                 if plt.get_fignums():
                     for fig_num in plt.get_fignums():
                         fig = plt.figure(fig_num)
+
+                        # Skip completely empty figures to avoid blank PNG outputs
+                        axes = fig.axes
+                        has_content = False
+                        for ax in axes:
+                            if ax.has_data() or ax.images or ax.collections or ax.patches or ax.artists or ax.texts:
+                                has_content = True
+                                break
+
+                        if not has_content:
+                            plt.close(fig)
+                            continue
+
                         buf = io.BytesIO()
                         fig.savefig(buf, format='png', bbox_inches='tight', dpi=150)
                         buf.seek(0)
                         img_data = base64.b64encode(buf.getvalue()).decode()
                         results.append(ExecutionResult(
                             png=img_data,
-                            is_main_result=True
+                            is_main_result=len(results) == 0  # Only main if no other results
                         ))
                         plt.close(fig)
                 

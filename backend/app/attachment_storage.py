@@ -180,9 +180,19 @@ def ensure_attachments(materialize: Iterable[str], target_dir: str) -> List[Atta
 
     for object_name in materialize:
         metadata = stat_attachment(object_name)
-        destination_dir = os.path.join(target_dir, metadata.upload_id.hex)
-        os.makedirs(destination_dir, exist_ok=True)
-        destination_path = os.path.join(destination_dir, metadata.stored_name)
+        # Put files directly in target_dir, using original names
+        # If there's a name conflict, append upload_id to make it unique
+        base_path = os.path.join(target_dir, metadata.original_name)
+        
+        # Check if file with same name already exists
+        if os.path.exists(base_path):
+            # Append upload_id to make it unique
+            name_parts = os.path.splitext(metadata.original_name)
+            unique_name = f"{name_parts[0]}_{metadata.upload_id.hex[:8]}{name_parts[1]}"
+            destination_path = os.path.join(target_dir, unique_name)
+        else:
+            destination_path = base_path
+        
         metadata = materialize_attachment(
             object_name,
             destination_path,
