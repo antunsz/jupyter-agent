@@ -13,6 +13,7 @@ import type {
   AIProvider,
   AIExecuteRequest,
   AIExecuteResponse,
+  RestoreSessionRequest,
   AttachmentUploadResponse,
 } from '@/types';
 
@@ -141,6 +142,12 @@ export const notebookAPI = {
     const response = await api.get(`/api/notebooks/${id}/content`);
     return response.data;
   },
+  reset: async (id: string, sessionId?: string): Promise<NotebookContent> => {
+    const response = await api.post(`/api/notebooks/${id}/reset`, undefined, {
+      params: sessionId ? { session_id: sessionId } : undefined,
+    });
+    return response.data;
+  },
   
   update: async (id: string, data: Partial<NotebookCreate>): Promise<Notebook> => {
     const response = await api.patch(`/api/notebooks/${id}`, data);
@@ -189,6 +196,11 @@ export const aiAPI = {
   
   execute: async (data: AIExecuteRequest): Promise<AIExecuteResponse> => {
     const response = await api.post('/api/ai/execute', data);
+    return response.data;
+  },
+  
+  restoreSession: async (data: RestoreSessionRequest): Promise<{ status: string; session_id: string; cells_executed: number }> => {
+    const response = await api.post('/api/ai/restore-session', data);
     return response.data;
   },
 };

@@ -9,23 +9,27 @@ import json
 import os
 import asyncio
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict, Any, List
+import copy
 
 from app.dependencies import get_db, get_current_user
 from app.models_db import User, UserCredential, Notebook
 from app import schemas
 from app.config import settings
 from app.ai_config import config_manager, AIProvider, PROVIDER_CONFIGS
-from app.local_jupyter import create_sandbox
 from app.utils import run_interactive_notebook
 from app.jupyter_handler import JupyterNotebook
-from app.notebook_storage import save_notebook_files
+from app.notebook_storage import save_notebook_files, load_notebook_messages
 from app.attachment_storage import ensure_attachments
+from app.sandbox_manager import (
+    assign_notebook_session,
+    get_or_create_sandbox,
+    get_notebook_session,
+    close_sandbox,
+    purge_sandbox_workspace,
+)
 
 router = APIRouter(prefix="/api/ai", tags=["AI Agent"])
-
-# Store active sandboxes per session
-SANDBOXES: Dict[str, Any] = {}
 
 
 @router.get("/providers", response_model=list[schemas.AIProvider])
@@ -118,20 +122,45 @@ async def execute_ai_agent(
             detail=f"Configuration error: {str(e)}"
         )
     
-    # Create session directory
-    session_id = str(uuid.uuid4())
+    target_notebook = None
+    stored_history: List[Dict[str, Any]] = []
+    session_id: str
+    if request.notebook_id:
+        target_notebook = db.query(Notebook).filter(
+            Notebook.id == request.notebook_id,
+            Notebook.workspace.has(owner_id=current_user.id)
+        ).first()
+        if not target_notebook:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Notebook not found or inaccessible"
+            )
+
+        workspace_key = str(target_notebook.workspace_id)
+        notebook_key = str(target_notebook.id)
+        if request.session_id:
+            session_id = assign_notebook_session(workspace_key, notebook_key, request.session_id)
+        else:
+            existing_session = get_notebook_session(workspace_key, notebook_key)
+            session_id = existing_session or assign_notebook_session(workspace_key, notebook_key)
+
+        try:
+            stored_history = load_notebook_messages(target_notebook.workspace_id, target_notebook.id)
+        except FileNotFoundError:
+            stored_history = []
+    else:
+        session_id = request.session_id or uuid.uuid4().hex
+
+    # Create session directory and sandbox
     tmp_dir = os.getenv('TMP_DIR', '/tmp/jupyter-agent')
     session_tmp_dir = os.path.join(tmp_dir, session_id)
     os.makedirs(session_tmp_dir, exist_ok=True)
-    
-    # Create or get sandbox
-    if session_id not in SANDBOXES:
-        SANDBOXES[session_id] = create_sandbox(session_tmp_dir)
-    sbx = SANDBOXES[session_id]
-    
-    # Initialize message history
-    message_history = []
-    
+
+    sbx = get_or_create_sandbox(session_id, session_tmp_dir)
+
+    if request.message_history:
+        stored_history = copy.deepcopy(request.message_history)
+
     # Get LiteLLM config
     litellm_config = config_manager.get_litellm_config()
     
@@ -240,12 +269,21 @@ You are not just a coder—you are a **thoughtful data partner**. Every notebook
 Now, ready to build something amazing? 🚀
 """
     
-    message_history.append({"role": "system", "content": system_prompt})
+    if stored_history:
+        message_history = copy.deepcopy(stored_history)
+        if message_history[0].get("role") == "system":
+            message_history[0] = {"role": "system", "content": system_prompt}
+        else:
+            message_history.insert(0, {"role": "system", "content": system_prompt})
+    else:
+        message_history = [{"role": "system", "content": system_prompt}]
+
     message_history.append({"role": "user", "content": request.user_input})
     
     # Execute notebook
     try:
         final_result = None
+        final_messages = message_history
         for notebook_html, notebook_data, messages in run_interactive_notebook(
             litellm_config, message_history, sbx
         ):
@@ -255,31 +293,130 @@ Now, ready to build something amazing? 🚀
                 "message_history": messages,
                 "notebook_path": f"{session_tmp_dir}/jupyter-agent.ipynb"
             }
+            final_messages = messages
         
         # Save notebook if notebook_id provided
-        if request.notebook_id and final_result:
-            notebook = db.query(Notebook).filter(
-                Notebook.id == request.notebook_id,
-                Notebook.workspace.has(owner_id=current_user.id)
-            ).first()
-            if notebook:
-                save_notebook_files(
-                    notebook.workspace_id,
-                    notebook.id,
-                    notebook_data,
-                    final_result.get("notebook_html", ""),
-                )
+        if target_notebook and final_result:
+            save_notebook_files(
+                target_notebook.workspace_id,
+                target_notebook.id,
+                notebook_data,
+                final_result.get("notebook_html", ""),
+                final_messages,
+            )
 
-                notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{notebook.workspace_id}/{notebook.id}.ipynb"
+            target_notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{target_notebook.workspace_id}/{target_notebook.id}.ipynb"
 
-                notebook.last_accessed = datetime.utcnow()
-                db.commit()
+            target_notebook.last_accessed = datetime.utcnow()
+            db.commit()
+            db.refresh(target_notebook)
 
+        if final_result is None:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Agent execution returned no result")
+
+        final_result['session_id'] = session_id
         return final_result
         
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+
+@router.post("/restore-session")
+async def restore_session(
+    request: schemas.RestoreSessionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Restore notebook session by re-executing all code cells from notebook_json
+    This is called when loading an existing notebook to restore variable state
+    """
+    
+    target_notebook = db.query(Notebook).filter(
+        Notebook.id == request.notebook_id,
+        Notebook.workspace.has(owner_id=current_user.id)
+    ).first()
+    
+    if not target_notebook:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Notebook not found or inaccessible"
+        )
+    
+    workspace_key = str(target_notebook.workspace_id)
+    notebook_key = str(target_notebook.id)
+    
+    # Get or create session
+    if request.session_id:
+        session_id = assign_notebook_session(workspace_key, notebook_key, request.session_id)
+    else:
+        existing_session = get_notebook_session(workspace_key, notebook_key)
+        session_id = existing_session or assign_notebook_session(workspace_key, notebook_key)
+    
+    # Create session directory and sandbox
+    tmp_dir = os.getenv('TMP_DIR', '/tmp/jupyter-agent')
+    session_tmp_dir = os.path.join(tmp_dir, session_id)
+    os.makedirs(session_tmp_dir, exist_ok=True)
+    
+    # Download attachments if supplied
+    if request.attachment_keys:
+        from app.attachment_storage import ensure_attachments
+        attachment_dir = os.path.join(session_tmp_dir, 'attachments')
+        os.makedirs(attachment_dir, exist_ok=True)
+        ensure_attachments(request.attachment_keys, attachment_dir)
+
+    sbx = get_or_create_sandbox(session_id, session_tmp_dir)
+    try:
+        sbx.load_workspace()
+    except AttributeError:
+        pass
+    sbx.kernel.set_working_directory(session_tmp_dir)
+
+    # Load notebook content to extract code cells
+    try:
+        from app.notebook_storage import load_notebook_json
+        notebook_json = load_notebook_json(target_notebook.workspace_id, target_notebook.id)
+        
+        # Extract and execute all code cells silently
+        cells = notebook_json.get("cells", [])
+        code_cells = [cell for cell in cells if cell.get("cell_type") == "code"]
+
+        print(f"[RESTORE] Re-executing {len(code_cells)} code cells for session {session_id}")
+
+        for idx, cell in enumerate(code_cells):
+            source = cell.get("source", "")
+            if isinstance(source, list):
+                source = "".join(source)
+
+            if source.strip():
+                print(f"[RESTORE] Executing cell {idx + 1}/{len(code_cells)}")
+                try:
+                    sbx.execute_code(source)
+                except Exception as e:
+                    print(f"[RESTORE] Error in cell {idx + 1}: {e}")
+
+        print(f"[RESTORE] Session {session_id} restored successfully")
+
+        return {
+            "status": "restored",
+            "session_id": session_id,
+            "cells_executed": len(code_cells)
+        }
+
+    except FileNotFoundError:
+        print(f"[RESTORE] No notebook content found for {target_notebook.id}")
+        return {
+            "status": "no_content",
+            "session_id": session_id,
+            "cells_executed": 0
+        }
+    except Exception as e:
+        print(f"[RESTORE] Error restoring session: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to restore session: {str(e)}"
         )
 
 
@@ -310,6 +447,7 @@ async def websocket_endpoint(
             credential_id = data.get("credential_id")
             notebook_id_str = data.get("notebook_id")
             attachment_keys = data.get("attachment_keys", [])
+            incoming_history = data.get("message_history")
             target_notebook = None
             if notebook_id_str:
                 try:
@@ -318,6 +456,28 @@ async def websocket_endpoint(
                 except ValueError:
                     target_notebook = None
             
+            resolved_session_id = session_id
+            if target_notebook:
+                workspace_key = str(target_notebook.workspace_id)
+                notebook_key = str(target_notebook.id)
+                preferred_session = data.get("session_id") or session_id
+                existing_session = get_notebook_session(workspace_key, notebook_key)
+
+                if existing_session:
+                    resolved_session_id = existing_session
+                    if preferred_session and preferred_session != existing_session:
+                        assign_notebook_session(workspace_key, notebook_key, existing_session)
+                else:
+                    resolved_session_id = assign_notebook_session(
+                        workspace_key, notebook_key, preferred_session
+                    )
+            else:
+                provided_session = data.get("session_id")
+                if provided_session:
+                    resolved_session_id = provided_session
+
+            session_id = resolved_session_id
+
             if not user_input:
                 await websocket.send_json({
                     "type": "error",
@@ -394,9 +554,7 @@ async def websocket_endpoint(
                     })
                     continue
             
-            if session_id not in SANDBOXES:
-                SANDBOXES[session_id] = create_sandbox(session_tmp_dir)
-            sbx = SANDBOXES[session_id]
+            sbx = get_or_create_sandbox(session_id, session_tmp_dir)
             
             # Set kernel working directory to session directory
             # This ensures './attachments/' paths resolve correctly
@@ -523,10 +681,26 @@ You are not just a coder—you are a **thoughtful data partner**. Every notebook
 
 Now, ready to build something amazing? 🚀{attachment_info}
 """
-            message_history = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_input}
-            ]
+            stored_history: List[Dict[str, Any]] = []
+            if target_notebook:
+                try:
+                    stored_history = load_notebook_messages(target_notebook.workspace_id, target_notebook.id)
+                except FileNotFoundError:
+                    stored_history = []
+
+            if incoming_history:
+                stored_history = copy.deepcopy(incoming_history)
+
+            if stored_history:
+                message_history = copy.deepcopy(stored_history)
+                if message_history and message_history[0].get("role") == "system":
+                    message_history[0] = {"role": "system", "content": system_prompt}
+                else:
+                    message_history.insert(0, {"role": "system", "content": system_prompt})
+            else:
+                message_history = [{"role": "system", "content": system_prompt}]
+
+            message_history.append({"role": "user", "content": user_input})
             
             # Get config
             litellm_config = config_manager.get_litellm_config()
@@ -537,6 +711,7 @@ Now, ready to build something amazing? 🚀{attachment_info}
                 last_html = ""
                 last_notebook_data = None
                 
+                final_messages = message_history
                 for notebook_html, notebook_data, messages in run_interactive_notebook(
                     litellm_config, message_history, sbx
                 ):
@@ -552,6 +727,7 @@ Now, ready to build something amazing? 🚀{attachment_info}
                         })
                         last_html = notebook_html
                         last_notebook_data = notebook_data
+                        final_messages = messages
                         # Small delay to allow frontend to update
                         await asyncio.sleep(0.1)
                 
@@ -563,6 +739,7 @@ Now, ready to build something amazing? 🚀{attachment_info}
                         target_notebook.id,
                         last_notebook_data,
                         last_html,
+                        final_messages,
                     )
 
                     target_notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{target_notebook.workspace_id}/{target_notebook.id}.ipynb"
@@ -574,7 +751,8 @@ Now, ready to build something amazing? 🚀{attachment_info}
                     "type": "done",
                     "data": {
                         "notebook_html": last_html,
-                        "session_id": session_id
+                        "session_id": session_id,
+                        "message_history": final_messages,
                     }
                 })
                 
@@ -589,10 +767,4 @@ Now, ready to build something amazing? 🚀{attachment_info}
     
     except WebSocketDisconnect:
         print(f"[WS] Client disconnected: {session_id}")
-        # Cleanup sandbox when client disconnects
-        if session_id in SANDBOXES:
-            try:
-                SANDBOXES[session_id].close()
-                del SANDBOXES[session_id]
-            except:
-                pass
+        close_sandbox(session_id)

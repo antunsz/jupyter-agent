@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { attachmentAPI, notebookAPI } from '@/lib/api';
+import { aiAPI, attachmentAPI, notebookAPI } from '@/lib/api';
 import { formatDateTime } from '@/lib/utils';
-import type { AIExecuteRequest, AttachmentDescriptor } from '@/types';
+import type { AIExecuteRequest, AttachmentDescriptor, NotebookResetResponse } from '@/types';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import AIProviderSelector from '@/components/notebook/AIProviderSelector';
 import CredentialManager from '@/components/notebook/CredentialManager';
 import NotebookRenderer from '@/components/notebook/NotebookRenderer';
 import AttachmentUploader from '@/components/notebook/AttachmentUploader';
+import ConfirmResetModal from '@/components/notebook/ConfirmResetModal';
 
 export default function NotebookPage() {
   const { notebookId } = useParams<{ notebookId: string }>();
@@ -16,6 +17,9 @@ export default function NotebookPage() {
   // UI State
   const [showCredentialManager, setShowCredentialManager] = useState(false);
   const [attachments, setAttachments] = useState<AttachmentDescriptor[]>([]);
+  const [messageHistory, setMessageHistory] = useState<Record<string, any>[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [showResetModal, setShowResetModal] = useState(false);
   
   // AI Configuration State
   const [provider, setProvider] = useState('openai');
@@ -26,6 +30,13 @@ export default function NotebookPage() {
   const [input, setInput] = useState('');
   const [output, setOutput] = useState('');
   const [executionMode, setExecutionMode] = useState<'generating' | 'executing' | 'done'>('done');
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const wsSessionRef = useRef<string | null>(null);
+  const pendingRequestRef = useRef<{
+    resolve: (value: WSResponsePayload) => void;
+    reject: (reason?: Error) => void;
+  } | null>(null);
 
   const queryClient = useQueryClient();
 
@@ -85,65 +96,167 @@ export default function NotebookPage() {
     },
   });
 
-  const executeMutation = useMutation<unknown, Error, AIExecuteRequest>({
-    mutationFn: async (data: AIExecuteRequest) => {
-      return new Promise((resolve, reject) => {
-        const ws = new WebSocket(`ws://localhost:8000/api/ai/ws/${Date.now()}`);
-        
+  type WSResponsePayload = {
+    notebook_html?: string;
+    mode?: string;
+    message?: string;
+    message_history?: Record<string, any>[];
+    session_id?: string;
+  };
+
+  const generateSessionId = useCallback(() => {
+    if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+      return crypto.randomUUID();
+    }
+    return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }, []);
+
+  const getWebSocketUrl = useCallback((id: string) => {
+    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    return `${protocol}://${window.location.host}/api/ai/ws/${id}`;
+  }, []);
+
+  const handleWebSocketMessage = useCallback((event: MessageEvent) => {
+    const message = JSON.parse(event.data) as {
+      type: 'notebook_update' | 'done' | 'error';
+      data: WSResponsePayload;
+    };
+
+    if (message.type === 'notebook_update') {
+      setOutput(message.data.notebook_html || '');
+      const mode = message.data.mode as 'generating' | 'executing' | 'done' | undefined;
+      setExecutionMode(mode || 'generating');
+      return;
+    }
+
+    if (message.type === 'done') {
+      setOutput(message.data.notebook_html || '');
+      setExecutionMode('done');
+      if (message.data.session_id) {
+        setSessionId(message.data.session_id);
+        wsSessionRef.current = message.data.session_id;
+      }
+      pendingRequestRef.current?.resolve(message.data);
+      pendingRequestRef.current = null;
+      return;
+    }
+
+    if (message.type === 'error') {
+      setExecutionMode('done');
+      const error = new Error(message.data.message || 'Unknown error');
+      pendingRequestRef.current?.reject(error);
+      pendingRequestRef.current = null;
+    }
+  }, []);
+
+  const handleWebSocketClose = useCallback(
+    (forcedSession?: string) => {
+      if (wsRef.current) {
+        wsRef.current.onmessage = null;
+        wsRef.current.onerror = null;
+        wsRef.current.onclose = null;
+      }
+      wsRef.current = null;
+      if (!forcedSession || wsSessionRef.current === forcedSession) {
+        wsSessionRef.current = null;
+      }
+      if (pendingRequestRef.current) {
+        pendingRequestRef.current.reject(new Error('WebSocket closed unexpectedly'));
+        pendingRequestRef.current = null;
+      }
+    },
+    []
+  );
+
+  const ensureWebSocket = useCallback(
+    (targetSessionId: string) => {
+      const existing = wsRef.current;
+      if (existing && existing.readyState === WebSocket.OPEN && wsSessionRef.current === targetSessionId) {
+        return Promise.resolve(existing);
+      }
+
+      if (existing) {
+        existing.close();
+        handleWebSocketClose(wsSessionRef.current || undefined);
+      }
+
+      return new Promise<WebSocket>((resolve, reject) => {
+        const ws = new WebSocket(getWebSocketUrl(targetSessionId));
+        let resolved = false;
+
+        wsSessionRef.current = targetSessionId;
+        wsRef.current = ws;
+
         ws.onopen = () => {
-          console.log('WebSocket connected');
-          ws.send(JSON.stringify({
-            user_input: data.user_input,
-            provider: data.provider,
-            model: data.model,
-            credential_id: data.credential_id,
-            notebook_id: data.notebook_id,
-            attachment_keys: data.attachment_keys,
-          }));
+          resolved = true;
+          resolve(ws);
         };
-        
-        ws.onmessage = (event: MessageEvent) => {
-          const message = JSON.parse(event.data) as {
-            type: 'notebook_update' | 'done' | 'error';
-            data: { notebook_html?: string; mode?: string; message?: string };
-          };
-          console.log('WebSocket message:', message.type);
-          
-          if (message.type === 'notebook_update') {
-            // Live update - show notebook as it's being created
-            setOutput(message.data.notebook_html || '');
-            const mode = message.data.mode as 'generating' | 'executing' | 'done' | undefined;
-            setExecutionMode(mode || 'generating');
-          } else if (message.type === 'done') {
-            // Final result
-            setOutput(message.data.notebook_html || '');
-            setExecutionMode('done');
-            ws.close();
-            resolve(message.data);
-          } else if (message.type === 'error') {
-            setExecutionMode('done');
-            ws.close();
-            reject(new Error(message.data.message || 'Unknown error'));
+
+        ws.onmessage = handleWebSocketMessage;
+
+        ws.onerror = () => {
+          if (!resolved) {
+            reject(new Error('WebSocket connection failed'));
+          } else if (pendingRequestRef.current) {
+            pendingRequestRef.current.reject(new Error('WebSocket error'));
+            pendingRequestRef.current = null;
           }
         };
-        
-        ws.onerror = (error: Event) => {
-          console.error('WebSocket error:', error);
-          setExecutionMode('done');
-          reject(new Error('WebSocket connection failed'));
-        };
-        
+
         ws.onclose = () => {
-          console.log('WebSocket closed');
+          if (!resolved) {
+            reject(new Error('WebSocket closed before opening'));
+          }
+          handleWebSocketClose(targetSessionId);
         };
+      });
+    },
+    [getWebSocketUrl, handleWebSocketClose, handleWebSocketMessage]
+  );
+
+  useEffect(() => () => {
+    if (wsRef.current) {
+      wsRef.current.close();
+      handleWebSocketClose();
+    }
+  }, [handleWebSocketClose]);
+
+  const executeMutation = useMutation<WSResponsePayload, Error, AIExecuteRequest>({
+    mutationFn: async (data: AIExecuteRequest) => {
+      const effectiveSessionId = sessionId ?? data.session_id ?? generateSessionId();
+      if (!sessionId) {
+        setSessionId(effectiveSessionId);
+      }
+
+      const ws = await ensureWebSocket(effectiveSessionId);
+
+      return new Promise<WSResponsePayload>((resolve, reject) => {
+        pendingRequestRef.current = { resolve, reject };
+
+        ws.send(JSON.stringify({
+          user_input: data.user_input,
+          provider: data.provider,
+          model: data.model,
+          credential_id: data.credential_id,
+          notebook_id: data.notebook_id,
+          attachment_keys: data.attachment_keys,
+          message_history: data.message_history,
+          session_id: effectiveSessionId,
+        }));
       });
     },
     onMutate: () => {
       setExecutionMode('generating');
       setOutput('');
     },
-    onSuccess: () => {
+    onSuccess: (data: WSResponsePayload | undefined) => {
       setInput('');
+      if (data?.message_history) {
+        setMessageHistory(data.message_history);
+      }
+      if (data?.session_id) {
+        setSessionId(data.session_id);
+      }
       if (notebookId) {
         queryClient.invalidateQueries({ queryKey: ['attachments', notebookId] });
         queryClient.invalidateQueries({ queryKey: ['notebookContent', notebookId] });
@@ -167,6 +280,8 @@ export default function NotebookPage() {
       model,
       credential_id: credentialId || undefined,
       attachment_keys: attachmentKeys.length > 0 ? attachmentKeys : undefined,
+      message_history: messageHistory.length > 0 ? messageHistory : undefined,
+      session_id: sessionId ?? undefined,
     });
   };
 
@@ -176,16 +291,102 @@ export default function NotebookPage() {
     }
   };
 
-  useEffect(() => {
-    if (executionMode !== 'done') {
+  const resetMutation = useMutation<NotebookResetResponse, Error, void>({
+    mutationFn: async () => {
+      if (!notebookId) {
+        throw new Error('Notebook ID is required to reset the notebook');
+      }
+      return notebookAPI.reset(notebookId, sessionId ?? undefined);
+    },
+    onSuccess: (data: NotebookResetResponse) => {
+      setOutput(data.notebook_html || '');
+      setMessageHistory(data.message_history ?? []);
+      setInput('');
+      setExecutionMode('done');
+      if (data.session_id) {
+        setSessionId(data.session_id);
+      } else {
+        setSessionId(null);
+      }
+      if (notebookId) {
+        queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
+        queryClient.invalidateQueries({ queryKey: ['notebookContent', notebookId] });
+      }
+    },
+  });
+
+  const handleClearNotebook = async () => {
+    if (!notebookId || resetMutation.isPending) {
       return;
     }
-    if (notebookContent?.notebook_html) {
-      setOutput(notebookContent.notebook_html);
-    } else if (!notebookContent?.notebook_html) {
-      setOutput('');
+    setShowResetModal(true);
+  };
+
+  const confirmResetNotebook = async () => {
+    try {
+      await resetMutation.mutateAsync();
+    } catch (error) {
+      console.error('Failed to reset notebook:', error);
+    } finally {
+      setShowResetModal(false);
     }
-  }, [notebookContent, executionMode]);
+  };
+
+  const cancelResetNotebook = () => {
+    setShowResetModal(false);
+  };
+
+  useEffect(() => {
+    if (!notebookContent || executionMode !== 'done') {
+      return;
+    }
+
+    setOutput(notebookContent.notebook_html || '');
+    setMessageHistory(notebookContent.message_history ?? []);
+    if (notebookContent.session_id) {
+      setSessionId(notebookContent.session_id);
+      wsSessionRef.current = notebookContent.session_id;
+      
+      // Auto-connect WebSocket and restore session for existing notebooks
+      ensureWebSocket(notebookContent.session_id)
+        .then(() => {
+          // After WebSocket connects, restore the session by re-executing all code cells
+          if (notebookId && notebookContent.notebook_json?.cells) {
+            const codeCells = notebookContent.notebook_json.cells.filter(
+              (cell: any) => cell.cell_type === 'code' && cell.source
+            );
+            
+            if (codeCells.length > 0) {
+              console.log(`[RESTORE] Re-executing ${codeCells.length} code cells to restore state`);
+              
+              aiAPI.restoreSession({
+                notebook_id: notebookId,
+                provider: provider,
+                model: model,
+                session_id: notebookContent.session_id,
+              }).then((result) => {
+                console.log(`[RESTORE] Session restored: ${result.cells_executed} cells executed`);
+              }).catch((err) => {
+                console.error('[RESTORE] Failed to restore session:', err);
+              });
+            }
+          }
+        })
+        .catch((err: Error) => {
+          console.error('Failed to establish WebSocket connection:', err);
+        });
+    }
+  }, [notebookContent, executionMode, ensureWebSocket, notebookId, provider, model]);
+
+  const isWebSocketConnected = Boolean(wsRef.current && wsRef.current.readyState === WebSocket.OPEN);
+  const hasSession = Boolean(sessionId);
+  
+  // Status: connected > session exists > not ready
+  const sandboxStatus = isWebSocketConnected 
+    ? 'connected' 
+    : hasSession 
+    ? 'session' 
+    : 'not_ready';
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -236,8 +437,41 @@ export default function NotebookPage() {
             {/* Notebook Output */}
             {output && (
               <div className="bg-white rounded-lg shadow-sm">
-                <div className="border-b px-6 py-3">
+                <div className="border-b px-6 py-3 flex items-center justify-between gap-3">
                   <h2 className="font-semibold text-gray-900">Notebook Output</h2>
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium ${
+                        sandboxStatus === 'connected'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : sandboxStatus === 'session'
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'bg-amber-50 text-amber-700'
+                      }`}
+                    >
+                      <span
+                        className={`block h-2.5 w-2.5 rounded-full ${
+                          sandboxStatus === 'connected'
+                            ? 'bg-emerald-500'
+                            : sandboxStatus === 'session'
+                            ? 'bg-blue-500'
+                            : 'bg-amber-500'
+                        }`}
+                      />
+                      {sandboxStatus === 'connected' 
+                        ? 'Sandbox online' 
+                        : sandboxStatus === 'session'
+                        ? 'Session ready'
+                        : 'Sandbox not ready'}
+                    </span>
+                    <button
+                      onClick={handleClearNotebook}
+                      disabled={resetMutation.isPending || executeMutation.isPending}
+                      className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      🧹 Clear
+                    </button>
+                  </div>
                 </div>
                 <div className="p-6">
                   <NotebookRenderer html={output} mode={executionMode} />
@@ -247,8 +481,15 @@ export default function NotebookPage() {
 
             {/* Input Card */}
             <div className="bg-white rounded-lg shadow-sm">
-              <div className="border-b px-6 py-3">
+              <div className="border-b px-6 py-3 flex items-center justify-between gap-3">
                 <h2 className="font-semibold text-gray-900">AI Agent Input</h2>
+                <button
+                  onClick={handleClearNotebook}
+                  disabled={resetMutation.isPending || executeMutation.isPending}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  🧹 Clear notebook
+                </button>
               </div>
               <div className="p-6 space-y-4">
                 <div>
@@ -272,10 +513,10 @@ export default function NotebookPage() {
                 {/* File Upload */}
                 <AttachmentUploader
                   attachments={attachments}
-                  onUpload={async (files) => {
+                  onUpload={async (files: File[]) => {
                     await uploadMutation.mutateAsync(files);
                   }}
-                  onRemove={async (uploadId) => {
+                  onRemove={async (uploadId: string) => {
                     await removeMutation.mutateAsync(uploadId);
                   }}
                   disabled={
@@ -353,6 +594,13 @@ export default function NotebookPage() {
           currentProvider={provider}
         />
       )}
+
+      <ConfirmResetModal
+        open={showResetModal}
+        onConfirm={confirmResetNotebook}
+        onCancel={cancelResetNotebook}
+        isBusy={resetMutation.isPending}
+      />
     </div>
   );
 }

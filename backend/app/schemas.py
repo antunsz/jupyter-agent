@@ -124,6 +124,8 @@ class NotebookContentResponse(BaseModel):
     """Full notebook payload with persisted artifacts"""
     notebook_json: Dict[str, Any]
     notebook_html: str = ""
+    message_history: List[Dict[str, Any]] = Field(default_factory=list)
+    session_id: Optional[str] = None
 
 
 # ============================================================================
@@ -188,6 +190,18 @@ class AIExecuteRequest(BaseModel):
     credential_id: Optional[uuid.UUID] = None
     files: Optional[List[str]] = None  # Deprecated: use attachment_keys
     attachment_keys: Optional[List[str]] = None
+    message_history: Optional[List[Dict[str, Any]]] = None
+    session_id: Optional[str] = None
+
+
+class RestoreSessionRequest(BaseModel):
+    """Request schema for session restoration (re-executing notebook cells)"""
+    notebook_id: uuid.UUID
+    provider: str = Field(..., min_length=1)
+    model: str = Field(..., min_length=1)
+    credential_id: Optional[uuid.UUID] = None
+    session_id: Optional[str] = None
+    attachment_keys: Optional[List[str]] = None
 
 
 class AIExecuteResponse(BaseModel):
@@ -195,6 +209,7 @@ class AIExecuteResponse(BaseModel):
     notebook_html: str
     message_history: List[dict]
     notebook_path: str
+    session_id: Optional[str] = None
 
 
 class CodeExecutionResult(BaseModel):

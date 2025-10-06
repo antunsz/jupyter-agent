@@ -1,9 +1,9 @@
 """
 Notebook management endpoints
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from datetime import datetime
 import uuid
 
@@ -11,11 +11,19 @@ from app.dependencies import get_db, get_current_user
 from app.models_db import User, Workspace, Notebook
 from app import schemas
 from app.config import settings
+from app.jupyter_handler import JupyterNotebook
 from app.notebook_storage import (
     delete_notebook_files,
     load_notebook_html,
     load_notebook_json,
+    load_notebook_messages,
     save_notebook_files,
+)
+from app.sandbox_manager import (
+    assign_notebook_session,
+    get_notebook_session,
+    reset_notebook_session,
+    close_sandbox,
 )
 
 router = APIRouter(prefix="/api/notebooks", tags=["Notebooks"])
@@ -211,10 +219,22 @@ async def get_notebook_content(
         }
 
     notebook_html = load_notebook_html(notebook.workspace_id, notebook.id)
+    try:
+        message_history = load_notebook_messages(notebook.workspace_id, notebook.id)
+    except FileNotFoundError:
+        message_history = []
+
+    workspace_key = str(notebook.workspace_id)
+    notebook_key = str(notebook.id)
+    session_id = get_notebook_session(workspace_key, notebook_key)
+    if session_id is None:
+        session_id = assign_notebook_session(workspace_key, notebook_key)
 
     return schemas.NotebookContentResponse(
         notebook_json=notebook_json,
         notebook_html=notebook_html,
+        message_history=message_history,
+        session_id=session_id,
     )
 
 
@@ -242,6 +262,7 @@ async def update_notebook_content(
         notebook.id,
         content.notebook_json,
         content.notebook_html,
+        content.message_history,
     )
 
     notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{notebook.workspace_id}/{notebook.id}.ipynb"
@@ -250,3 +271,60 @@ async def update_notebook_content(
     db.commit()
 
     return content
+
+
+@router.post("/{notebook_id}/reset", response_model=schemas.NotebookContentResponse)
+async def reset_notebook(
+    notebook_id: uuid.UUID,
+    session_id: Optional[str] = Query(default=None, alias="session_id"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Reset notebook content, clearing cells and conversation history."""
+    notebook = db.query(Notebook).join(Workspace).filter(
+        Notebook.id == notebook_id,
+        Workspace.owner_id == current_user.id
+    ).first()
+
+    if not notebook:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="We couldn't find that notebook. It may have been deleted or you don't have access to it."
+        )
+
+    workspace_key = str(notebook.workspace_id)
+    notebook_key = str(notebook.id)
+
+    if session_id:
+        assign_notebook_session(workspace_key, notebook_key, session_id)
+
+    active_session_id = session_id or get_notebook_session(workspace_key, notebook_key)
+
+    if active_session_id:
+        close_sandbox(active_session_id)
+
+    fresh_notebook = JupyterNotebook()
+    notebook_html = fresh_notebook.render()
+    notebook_json = fresh_notebook.data
+
+    save_notebook_files(
+        notebook.workspace_id,
+        notebook.id,
+        notebook_json,
+        notebook_html,
+        [],
+    )
+
+    notebook.file_path = f"minio://{settings.MINIO_BUCKET_NAME}/workspaces/{notebook.workspace_id}/{notebook.id}.ipynb"
+    notebook.last_accessed = datetime.utcnow()
+    db.commit()
+    db.refresh(notebook)
+
+    new_session_id = reset_notebook_session(workspace_key, notebook_key)
+
+    return schemas.NotebookContentResponse(
+        notebook_json=notebook_json,
+        notebook_html=notebook_html,
+        message_history=[],
+        session_id=new_session_id,
+    )

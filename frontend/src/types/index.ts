@@ -91,8 +91,17 @@ export interface AIExecuteRequest {
   provider: string;
   model: string;
   credential_id?: string;
-  files?: string[];
   attachment_keys?: string[];
+  message_history?: Record<string, any>[];
+  session_id?: string;
+}
+
+export interface RestoreSessionRequest {
+  notebook_id: string;
+  provider: string;
+  model: string;
+  credential_id?: string;
+  session_id?: string;
 }
 
 export interface AIExecuteResponse {
@@ -103,6 +112,15 @@ export interface AIExecuteResponse {
 export interface NotebookContent {
   notebook_json: Record<string, any>;
   notebook_html: string;
+  message_history: Record<string, any>[];
+  session_id?: string;
+}
+
+export interface NotebookResetResponse {
+  notebook_json: Record<string, any>;
+  notebook_html: string;
+  message_history: Record<string, any>[];
+  session_id?: string;
 }
 
 export interface AttachmentDescriptor {

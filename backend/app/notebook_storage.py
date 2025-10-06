@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from minio import Minio
 from minio.error import S3Error
@@ -47,6 +47,7 @@ def save_notebook_files(
     notebook_id: str | Any,
     notebook_json: Dict[str, Any],
     notebook_html: Optional[str] = None,
+    message_history: Optional[List[Dict[str, Any]]] = None,
 ) -> None:
     """Persist notebook JSON (and optional HTML render) to MinIO."""
     client = _client()
@@ -70,6 +71,16 @@ def save_notebook_files(
             io.BytesIO(html_bytes),
             length=len(html_bytes),
             content_type="text/html",
+        )
+
+    if message_history is not None:
+        messages_bytes = json.dumps(message_history, ensure_ascii=False, indent=2).encode("utf-8")
+        client.put_object(
+            settings.MINIO_BUCKET_NAME,
+            f"{prefix}.messages.json",
+            io.BytesIO(messages_bytes),
+            length=len(messages_bytes),
+            content_type="application/json",
         )
 
     logger.info(
@@ -103,6 +114,29 @@ def load_notebook_json(workspace_id: str | Any, notebook_id: str | Any) -> Dict[
         response.release_conn()
 
 
+def load_notebook_messages(workspace_id: str | Any, notebook_id: str | Any) -> List[Dict[str, Any]]:
+    client = _client()
+    prefix = _object_prefix(workspace_id, notebook_id)
+    try:
+        response = client.get_object(settings.MINIO_BUCKET_NAME, f"{prefix}.messages.json")
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            logger.info(
+                "Notebook messages not found in MinIO for %s/%s",
+                workspace_id,
+                notebook_id,
+            )
+            raise FileNotFoundError(f"Notebook messages not found for {workspace_id}/{notebook_id}") from exc
+        raise
+
+    try:
+        data = response.read().decode("utf-8")
+        return json.loads(data)
+    finally:
+        response.close()
+        response.release_conn()
+
+
 def load_notebook_html(workspace_id: str | Any, notebook_id: str | Any) -> str:
     client = _client()
     prefix = _object_prefix(workspace_id, notebook_id)
@@ -128,7 +162,7 @@ def load_notebook_html(workspace_id: str | Any, notebook_id: str | Any) -> str:
 def delete_notebook_files(workspace_id: str | Any, notebook_id: str | Any) -> None:
     client = _client()
     prefix = _object_prefix(workspace_id, notebook_id)
-    for suffix in (".ipynb", ".html"):
+    for suffix in (".ipynb", ".html", ".messages.json"):
         object_name = f"{prefix}{suffix}"
         try:
             client.remove_object(settings.MINIO_BUCKET_NAME, object_name)

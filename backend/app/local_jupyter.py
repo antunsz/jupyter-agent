@@ -11,8 +11,14 @@ import tempfile
 import os
 import json
 import base64
-from typing import Any, Dict, Optional, List
+import shutil
+import atexit
+import weakref
+import ast
+from typing import Any, Dict, Optional, List, Set
 from dataclasses import dataclass, field
+
+from app.workspace_checkpoint import load_ws, save_ws
 
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend
@@ -57,6 +63,18 @@ class Execution:
     logs: ExecutionLogs
     results: List[ExecutionResult]
     error: Optional[ExecutionError] = None
+
+
+_sandbox_registry = weakref.WeakSet()
+_atexit_registered = False
+
+
+def _auto_save_all_workspaces() -> None:
+    for sandbox in list(_sandbox_registry):
+        try:
+            sandbox._save_workspace_checkpoint()
+        except Exception as exc:  # pragma: no cover - best effort best-effort persistence
+            print(f"[DEBUG] Failed to auto-save workspace: {exc}")
 
 
 class LocalJupyterKernel:
@@ -114,7 +132,12 @@ from typing import *
         except Exception as e:
             print(f"[DEBUG] Failed to set working directory: {e}")
     
-    def execute_code(self, code: str) -> Execution:
+    def execute_code(
+        self,
+        code: str,
+        extra_paths: Optional[List[str]] = None,
+        env_overrides: Optional[Dict[str, Optional[str]]] = None,
+    ) -> Execution:
         """Execute Python code and return execution results"""
         import threading
         import time
@@ -134,12 +157,27 @@ from typing import *
         
         # Thread-safe execution with timeout
         execution_result = {'completed': False, 'error': None}
+        original_sys_path = sys.path[:]
+        env_previous: Dict[str, Optional[str]] = {}
         
         def execute_with_timeout():
             try:
                 # Redirect output
                 sys.stdout = stdout_capture
                 sys.stderr = stderr_capture
+                # Update sys.path for virtual environment packages
+                if extra_paths:
+                    for path in reversed(extra_paths):
+                        if path and path not in sys.path:
+                            sys.path.insert(0, path)
+                # Override environment variables if provided
+                if env_overrides:
+                    for key, value in env_overrides.items():
+                        env_previous[key] = os.environ.get(key)
+                        if value is None:
+                            os.environ.pop(key, None)
+                        else:
+                            os.environ[key] = value
                 
                 # Clear any existing matplotlib figures to prevent stale captures
                 plt.close('all')
@@ -147,35 +185,33 @@ from typing import *
                 # Try to evaluate as expression first (to capture return value)
                 result_value = None
                 try:
-                    # Try compiling as eval (single expression)
                     compiled_code = compile(code, '<string>', 'eval')
                     result_value = eval(compiled_code, self.namespace)
-                    # Store in _ for compatibility
                     self.namespace['_'] = result_value
                 except SyntaxError:
-                    # If that fails, try to execute and capture last expression
-                    # Split into lines and check if last line is an expression
-                    lines = code.strip().split('\n')
-                    if lines:
-                        # Try to evaluate the last line separately
-                        last_line = lines[-1].strip()
-                        other_lines = '\n'.join(lines[:-1]) if len(lines) > 1 else ''
-                        
-                        # Execute all lines except the last
-                        if other_lines:
-                            compiled_code = compile(other_lines, '<string>', 'exec')
-                            exec(compiled_code, self.namespace)
-                        
-                        # Try to evaluate the last line
-                        if last_line:
-                            try:
-                                compiled_last = compile(last_line, '<string>', 'eval')
-                                result_value = eval(compiled_last, self.namespace)
-                                self.namespace['_'] = result_value
-                            except SyntaxError:
-                                # Last line is a statement, not an expression
-                                compiled_last = compile(last_line, '<string>', 'exec')
-                                exec(compiled_last, self.namespace)
+                    try:
+                        module_ast = ast.parse(code, mode='exec')
+                    except SyntaxError:
+                        # Re-raise to outer handler
+                        raise
+
+                    body = list(module_ast.body)
+                    last_expr = None
+                    if body and isinstance(body[-1], ast.Expr):
+                        last_expr = body[-1]
+                        exec_body = body[:-1]
+                    else:
+                        exec_body = body
+
+                    if exec_body:
+                        module_exec = ast.Module(body=exec_body, type_ignores=getattr(module_ast, 'type_ignores', []))
+                        compiled_exec = compile(module_exec, '<string>', 'exec')
+                        exec(compiled_exec, self.namespace)
+
+                    if last_expr is not None:
+                        compiled_last = compile(ast.Expression(body=last_expr.value), '<string>', 'eval')
+                        result_value = eval(compiled_last, self.namespace)
+                        self.namespace['_'] = result_value
                 
                 # If we got a result value, convert it to string representation
                 # Skip None values as they're not useful output
@@ -249,6 +285,15 @@ from typing import *
                 # Restore stdout and stderr
                 sys.stdout = old_stdout
                 sys.stderr = old_stderr
+                # Restore environment overrides
+                if env_overrides:
+                    for key, previous in env_previous.items():
+                        if previous is None:
+                            os.environ.pop(key, None)
+                        else:
+                            os.environ[key] = previous
+                # Restore original sys.path
+                sys.path[:] = original_sys_path
         
         # Execute in a separate thread with timeout
         execution_thread = threading.Thread(target=execute_with_timeout)
@@ -308,6 +353,19 @@ class Files:
             # Fallback to /tmp if volume is not writable
             self.working_dir = os.path.abspath('/tmp/jupyter-agent')
             os.makedirs(self.working_dir, exist_ok=True)
+
+    def clear(self) -> None:
+        """Remove all files within the working directory."""
+        if os.path.isdir(self.working_dir):
+            for entry in os.listdir(self.working_dir):
+                path = os.path.join(self.working_dir, entry)
+                try:
+                    if os.path.isdir(path):
+                        shutil.rmtree(path)
+                    else:
+                        os.remove(path)
+                except FileNotFoundError:
+                    continue
     
     def write(self, filename: str, content) -> str:
         """Write content to a file"""
@@ -361,30 +419,222 @@ class LocalSandbox:
     """Local sandbox that mimics the E2B Sandbox interface"""
     
     def __init__(self, working_dir: str = "./tmp"):
-        self.kernel = LocalJupyterKernel()
-        # Use provided working_dir already resolved by caller
         self.files = Files(working_dir)
+        self.working_dir = self.files.working_dir
+        self.kernel = LocalJupyterKernel()
         self._is_running = True
-    
+        self.venv_path = os.path.join(self.working_dir, ".venv")
+        self.python_executable: Optional[str] = None
+        self._site_packages: List[str] = []
+        self._env_overrides: Dict[str, Optional[str]] = {}
+        self._installed_packages: Set[str] = set()
+        self._workspace_checkpoint_path = os.path.join(self.working_dir, "workspace.pkl")
+
+        _sandbox_registry.add(self)
+        global _atexit_registered
+        if not _atexit_registered:
+            atexit.register(_auto_save_all_workspaces)
+            _atexit_registered = True
+
+        self._ensure_virtual_env()
+        self._load_workspace_checkpoint()
+
     def execute_code(self, code: str) -> Execution:
         """Execute code in the local kernel"""
         if not self._is_running:
             raise RuntimeError("Sandbox is not running")
-        return self.kernel.execute_code(code)
-    
+        execution = self.kernel.execute_code(
+            code,
+            extra_paths=self._site_packages,
+            env_overrides=self._env_overrides or None,
+        )
+        if execution.error and execution.error.name in {"ModuleNotFoundError", "ImportError"}:
+            missing_pkg = self._extract_missing_module(execution.error.value or execution.error.traceback)
+            if missing_pkg and self.install_packages([missing_pkg]):
+                execution = self.kernel.execute_code(
+                    code,
+                    extra_paths=self._site_packages,
+                    env_overrides=self._env_overrides or None,
+                )
+        self._save_workspace_checkpoint()
+        return execution
+
     def get_info(self) -> Dict[str, Any]:
         """Get sandbox information"""
         kernel_info = self.kernel.get_info()
         return {
             "sandbox_id": "local-sandbox",
             "status": "running" if self._is_running else "stopped",
-            "kernel": kernel_info
+            "kernel": kernel_info,
         }
     
     def close(self):
         """Close the sandbox"""
+        self._save_workspace_checkpoint()
         self._is_running = False
         plt.close('all')  # Clean up any remaining figures
+
+    def reset(self) -> None:
+        """Reset the sandbox kernel and clear files."""
+        self.close()
+        shutil.rmtree(self.working_dir, ignore_errors=True)
+        os.makedirs(self.working_dir, exist_ok=True)
+        self.files = Files(self.working_dir)
+        self.working_dir = self.files.working_dir
+        self.kernel = LocalJupyterKernel()
+        self._site_packages = []
+        self._env_overrides = {}
+        self._installed_packages.clear()
+        self.venv_path = os.path.join(self.working_dir, ".venv")
+        self._workspace_checkpoint_path = os.path.join(self.working_dir, "workspace.pkl")
+        self._ensure_virtual_env()
+        self._load_workspace_checkpoint()
+        self._is_running = True
+
+    def install_packages(self, packages: List[str]) -> bool:
+        if not packages:
+            return True
+        if not self.python_executable:
+            return False
+        to_install = []
+        for pkg in packages:
+            normalized = pkg.strip()
+            if normalized and normalized not in self._installed_packages:
+                to_install.append(normalized)
+        if not to_install:
+            return True
+        command = [
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            self.python_executable,
+            *to_install,
+        ]
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            print("[DEBUG] uv command not found; cannot install packages automatically")
+            return False
+        if result.returncode != 0:
+            print(
+                "[DEBUG] uv pip install failed (status %s): %s",
+                result.returncode,
+                result.stderr,
+            )
+            return False
+        self._installed_packages.update(to_install)
+        self._refresh_site_packages()
+        return True
+
+    # Internal helpers -------------------------------------------------
+
+    def load_workspace(self) -> None:
+        """Public helper to reload a saved workspace into the kernel namespace."""
+        self._load_workspace_checkpoint()
+
+    def save_workspace(self) -> None:
+        """Public helper to persist the current namespace state."""
+        self._save_workspace_checkpoint()
+
+    def _ensure_virtual_env(self) -> None:
+        os.makedirs(self.working_dir, exist_ok=True)
+        if not os.path.exists(self._venv_python_path()):
+            try:
+                subprocess.run(
+                    ["uv", "venv", self.venv_path],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError(
+                    f"Failed to create virtual environment with uv: {exc.stderr}"
+                )
+            except FileNotFoundError as exc:
+                raise RuntimeError(
+                    "uv executable not found; please install uv to enable sandbox isolation"
+                ) from exc
+        self.python_executable = self._venv_python_path()
+        self._refresh_site_packages()
+        self._env_overrides = self._build_env_overrides()
+
+    def _refresh_site_packages(self) -> None:
+        site_path = self._get_site_packages_path()
+        if site_path:
+            self._site_packages = [site_path]
+        else:
+            self._site_packages = []
+
+    def _build_env_overrides(self) -> Dict[str, Optional[str]]:
+        python_dir = os.path.dirname(self._venv_python_path())
+        current_path = os.environ.get("PATH", "")
+        new_path = python_dir + (os.pathsep + current_path if current_path else "")
+        return {
+            "VIRTUAL_ENV": self.venv_path,
+            "PATH": new_path,
+        }
+
+    def _get_site_packages_path(self) -> Optional[str]:
+        if not self.python_executable:
+            return None
+        try:
+            result = subprocess.run(
+                [
+                    self.python_executable,
+                    "-c",
+                    "import sysconfig; print(sysconfig.get_paths()['purelib'])",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        except subprocess.CalledProcessError as exc:
+            print(f"[DEBUG] Failed to locate site-packages: {exc.stderr}")
+            return None
+        path = result.stdout.strip()
+        return path or None
+
+    def _venv_python_path(self) -> str:
+        if os.name == "nt":
+            return os.path.join(self.venv_path, "Scripts", "python.exe")
+        return os.path.join(self.venv_path, "bin", "python")
+
+    def _load_workspace_checkpoint(self) -> None:
+        if not os.path.exists(self._workspace_checkpoint_path):
+            return
+        try:
+            load_ws(self._workspace_checkpoint_path, ns=self.kernel.namespace)
+            print(f"[DEBUG] Workspace restored from {self._workspace_checkpoint_path}")
+        except Exception as exc:  # pragma: no cover - best effort
+            print(f"[DEBUG] Failed to load workspace checkpoint: {exc}")
+
+    def _save_workspace_checkpoint(self) -> None:
+        try:
+            os.makedirs(os.path.dirname(self._workspace_checkpoint_path), exist_ok=True)
+            save_ws(self._workspace_checkpoint_path, ns=self.kernel.namespace)
+        except Exception as exc:  # pragma: no cover - best effort
+            print(f"[DEBUG] Failed to save workspace checkpoint: {exc}")
+
+    @staticmethod
+    def _extract_missing_module(message: str) -> Optional[str]:
+        if not message:
+            return None
+        # ModuleNotFoundError: No module named 'seaborn'
+        if "No module named" in message:
+            parts = message.split("No module named", 1)[1].strip()
+            if parts.startswith("'") or parts.startswith('"'):
+                quote = parts[0]
+                end = parts.find(quote, 1)
+                if end != -1:
+                    return parts[1:end]
+            return parts.split()[0]
+        return None
     
     def __enter__(self):
         return self
