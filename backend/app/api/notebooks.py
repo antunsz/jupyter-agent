@@ -84,6 +84,8 @@ async def create_notebook(
         name=notebook_data.name,
         workspace_id=workspace_id,
         file_path="",
+        color=notebook_data.color or "default",
+        icon=notebook_data.icon or "file-text",
     )
 
     db.add(new_notebook)
@@ -157,6 +159,10 @@ async def update_notebook(
     # Update fields
     if notebook_data.name is not None:
         notebook.name = notebook_data.name
+    if notebook_data.color is not None:
+        notebook.color = notebook_data.color
+    if notebook_data.icon is not None:
+        notebook.icon = notebook_data.icon
 
     db.commit()
     db.refresh(notebook)

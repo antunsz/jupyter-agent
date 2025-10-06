@@ -90,7 +90,7 @@ class Workspace(Base):
     __table_args__ = (
         Index('idx_workspaces_owner_id', 'owner_id'),
     )
-    
+
     def __repr__(self) -> str:
         try:
             return f"<Workspace(id={self.id}, name='{self.name}', owner='{self.owner_username}')>"
@@ -98,19 +98,20 @@ class Workspace(Base):
             # Fallback when session is closed or attributes are not loaded
             return f"<Workspace at {hex(id(self))}>"
 
-
 class Notebook(Base):
     """Notebook model for individual Jupyter notebooks"""
     __tablename__ = "notebooks"
-    
+
     id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    color: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default="default")
+    icon: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, default="file-text")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     last_accessed: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    
+
     # Relationships
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="notebooks")
     

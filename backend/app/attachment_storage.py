@@ -66,6 +66,13 @@ def save_upload_file(
     sanitized = _sanitize_filename(original_filename)
     object_name = f"{_uploads_prefix(workspace_id, notebook_id)}/{upload_id}/{sanitized}"
 
+    try:
+        original_name_ascii = original_filename.encode("ascii", "ignore").decode("ascii")
+    except Exception:
+        original_name_ascii = ""
+    if not original_name_ascii:
+        original_name_ascii = sanitized
+
     file_obj.seek(0)
     client.put_object(
         settings.MINIO_BUCKET_NAME,
@@ -73,7 +80,7 @@ def save_upload_file(
         data=file_obj,
         length=length,
         content_type=content_type or "application/octet-stream",
-        metadata={"original-name": original_filename},
+        metadata={"original-name": original_name_ascii},
     )
 
     return object_name

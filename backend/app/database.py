@@ -52,9 +52,52 @@ class DatabaseManager:
         """Initialize database tables"""
         try:
             Base.metadata.create_all(bind=self.engine)
+            self._run_post_init_migrations()
             logger.info("Database tables initialized successfully")
         except Exception as e:
             logger.error(f"Failed to initialize database: {e}")
+            raise
+
+    def _run_post_init_migrations(self) -> None:
+        """Apply lightweight migrations required when models change."""
+        try:
+            with self.engine.begin() as connection:
+                connection.execute(
+                    text(
+                        """
+                        ALTER TABLE notebooks
+                        ADD COLUMN IF NOT EXISTS color VARCHAR(20) DEFAULT 'default'
+                        """
+                    )
+                )
+                connection.execute(
+                    text(
+                        """
+                        ALTER TABLE notebooks
+                        ADD COLUMN IF NOT EXISTS icon VARCHAR(50) DEFAULT 'file-text'
+                        """
+                    )
+                )
+                connection.execute(
+                    text(
+                        """
+                        UPDATE notebooks
+                        SET color = 'default'
+                        WHERE color IS NULL
+                        """
+                    )
+                )
+                connection.execute(
+                    text(
+                        """
+                        UPDATE notebooks
+                        SET icon = 'file-text'
+                        WHERE icon IS NULL
+                        """
+                    )
+                )
+        except Exception as exc:
+            logger.error(f"Failed to run post-init migrations: {exc}")
             raise
     
     @contextmanager

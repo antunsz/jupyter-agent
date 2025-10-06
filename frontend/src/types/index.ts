@@ -50,6 +50,8 @@ export interface Notebook {
   id: string;
   name: string;
   workspace_id: string;
+  color?: string;
+  icon?: string;
   created_at: string;
   updated_at: string;
   last_accessed?: string;
@@ -57,6 +59,14 @@ export interface Notebook {
 
 export interface NotebookCreate {
   name: string;
+  color?: string;
+  icon?: string;
+}
+
+export interface NotebookUpdate {
+  name?: string;
+  color?: string;
+  icon?: string;
 }
 
 export interface Credential {

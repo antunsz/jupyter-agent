@@ -7,6 +7,7 @@ import type {
   WorkspaceUpdate,
   Notebook,
   NotebookCreate,
+  NotebookUpdate,
   NotebookContent,
   Credential,
   CredentialCreate,
@@ -149,7 +150,7 @@ export const notebookAPI = {
     return response.data;
   },
   
-  update: async (id: string, data: Partial<NotebookCreate>): Promise<Notebook> => {
+  update: async (id: string, data: NotebookUpdate): Promise<Notebook> => {
     const response = await api.patch(`/api/notebooks/${id}`, data);
     return response.data;
   },

@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     name VARCHAR(255) NOT NULL,
     description TEXT,
+    color VARCHAR(20) DEFAULT 'default',
     owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     owner_username VARCHAR(50) NOT NULL, -- Denormalized for fast lookup
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS notebooks (
     name VARCHAR(255) NOT NULL,
     workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     file_path TEXT NOT NULL,
+    color VARCHAR(20) DEFAULT 'default',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     last_accessed TIMESTAMP WITH TIME ZONE

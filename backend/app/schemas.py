@@ -95,6 +95,8 @@ class WorkspaceResponse(WorkspaceBase):
 class NotebookBase(BaseModel):
     """Base notebook schema"""
     name: str = Field(..., min_length=1, max_length=255)
+    color: Optional[str] = "default"
+    icon: Optional[str] = "file-text"
 
 
 class NotebookCreate(NotebookBase):
@@ -105,6 +107,8 @@ class NotebookCreate(NotebookBase):
 class NotebookUpdate(BaseModel):
     """Schema for notebook update"""
     name: Optional[str] = Field(None, min_length=1, max_length=255)
+    color: Optional[str] = None
+    icon: Optional[str] = None
 
 
 class NotebookResponse(NotebookBase):
