@@ -3,12 +3,16 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-# Install system dependencies
+# Install system dependencies including pandoc and texlive for PDF export
 RUN apt-get update && apt-get install -y \
     gcc \
     g++ \
     postgresql-client \
     curl \
+    pandoc \
+    texlive-xetex \
+    texlive-fonts-recommended \
+    texlive-plain-generic \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv for virtual environment management

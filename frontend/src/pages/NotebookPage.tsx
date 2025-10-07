@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { aiAPI, attachmentAPI, notebookAPI } from '@/lib/api';
 import { formatDateTime } from '@/lib/utils';
-import type { AIExecuteRequest, AttachmentDescriptor, NotebookResetResponse } from '@/types';
+import type { AIExecuteRequest, AttachmentDescriptor, NotebookExportFormat, NotebookResetResponse } from '@/types';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import AIProviderSelector from '@/components/notebook/AIProviderSelector';
 import CredentialManager from '@/components/notebook/CredentialManager';
@@ -20,6 +20,9 @@ export default function NotebookPage() {
   const [messageHistory, setMessageHistory] = useState<Record<string, any>[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<NotebookExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [showExportMenu, setShowExportMenu] = useState(false);
   
   // AI Configuration State
   const [provider, setProvider] = useState('openai');
@@ -336,6 +339,32 @@ export default function NotebookPage() {
     setShowResetModal(false);
   };
 
+  const handleExport = async (format: NotebookExportFormat) => {
+    if (!notebookId || exportingFormat) {
+      return;
+    }
+
+    try {
+      setExportError(null);
+      setExportingFormat(format);
+      const result = await notebookAPI.export(notebookId, format);
+      const blob = result.blob instanceof Blob ? result.blob : new Blob([result.blob], { type: result.contentType });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = result.filename || `notebook.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Failed to export notebook:', error);
+      setExportError('Failed to export notebook. Please try again.');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
   useEffect(() => {
     if (!notebookContent || executionMode !== 'done') {
       return;
@@ -458,23 +487,84 @@ export default function NotebookPage() {
                             : 'bg-amber-500'
                         }`}
                       />
-                      {sandboxStatus === 'connected' 
-                        ? 'Sandbox online' 
+                      {sandboxStatus === 'connected'
+                        ? 'Sandbox online'
                         : sandboxStatus === 'session'
                         ? 'Session ready'
                         : 'Sandbox not ready'}
                     </span>
+
+                    <div className="relative">
+                      <button
+                        onClick={() => setShowExportMenu(!showExportMenu)}
+                        disabled={!notebookId || !!exportingFormat}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {exportingFormat ? (
+                          <>
+                            <div className="w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                            Exporting...
+                          </>
+                        ) : (
+                          <>
+                            <span>⬇️</span>
+                            Export
+                            <span className="text-xs">▾</span>
+                          </>
+                        )}
+                      </button>
+                      {showExportMenu && !exportingFormat && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-10"
+                            onClick={() => setShowExportMenu(false)}
+                          />
+                          <div className="absolute right-0 mt-1 w-48 bg-white rounded-md shadow-lg border border-gray-200 z-20">
+                            <div className="py-1">
+                              {(['ipynb', 'py', 'pdf'] as NotebookExportFormat[]).map((format) => {
+                                const label =
+                                  format === 'ipynb'
+                                    ? 'Jupyter Notebook (.ipynb)'
+                                    : format === 'py'
+                                    ? 'Python Script (.py)'
+                                    : 'PDF Document (.pdf)';
+                                return (
+                                  <button
+                                    key={format}
+                                    onClick={() => {
+                                      setShowExportMenu(false);
+                                      handleExport(format);
+                                    }}
+                                    className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2"
+                                  >
+                                    <span>⬇️</span>
+                                    {label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
                     <button
                       onClick={handleClearNotebook}
                       disabled={resetMutation.isPending || executeMutation.isPending}
                       className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-red-600 bg-red-50 border border-red-200 rounded-md hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      🧹 Clear
+                      <span>🧹</span>
+                      Clear
                     </button>
                   </div>
                 </div>
                 <div className="p-6">
                   <NotebookRenderer html={output} mode={executionMode} />
+                  {exportError && (
+                    <div className="mt-4 bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-lg">
+                      <strong>Error:</strong> {exportError}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

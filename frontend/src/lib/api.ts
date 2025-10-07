@@ -9,6 +9,7 @@ import type {
   NotebookCreate,
   NotebookUpdate,
   NotebookContent,
+  NotebookExportFormat,
   Credential,
   CredentialCreate,
   AIProvider,
@@ -157,6 +158,25 @@ export const notebookAPI = {
   
   delete: async (id: string): Promise<void> => {
     await api.delete(`/api/notebooks/${id}`);
+  },
+
+  export: async (id: string, format: NotebookExportFormat): Promise<{ blob: Blob; filename: string; contentType?: string }> => {
+    const response = await api.get<Blob>(`/api/notebooks/${id}/export`, {
+      params: { format },
+      responseType: 'blob',
+    });
+
+    const disposition = response.headers['content-disposition'];
+    let filename = `notebook.${format}`;
+    if (typeof disposition === 'string') {
+      const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/i);
+      if (match?.[1]) {
+        filename = match[1].replace(/['"]/g, '');
+      }
+    }
+
+    const contentType = response.headers['content-type'] as string | undefined;
+    return { blob: response.data, filename, contentType };
   },
 };
 

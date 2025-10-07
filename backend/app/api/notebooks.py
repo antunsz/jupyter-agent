@@ -1,7 +1,14 @@
 """
 Notebook management endpoints
 """
+import io
+import json
+import re
+
+import nbformat
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+from nbconvert import PDFExporter, ScriptExporter
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
@@ -242,6 +249,82 @@ async def get_notebook_content(
         message_history=message_history,
         session_id=session_id,
     )
+
+
+def _ensure_notebook_access(
+    notebook_id: uuid.UUID,
+    current_user: User,
+    db: Session,
+):
+    notebook = db.query(Notebook).join(Workspace).filter(
+        Notebook.id == notebook_id,
+        Workspace.owner_id == current_user.id
+    ).first()
+
+    if not notebook:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="We couldn't find that notebook. It may have been deleted or you don't have access to it."
+        )
+
+    return notebook
+
+
+def _safe_filename(name: str, extension: str) -> str:
+    if not name:
+        name = "notebook"
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("._") or "notebook"
+    return f"{slug}.{extension}"
+
+
+@router.get("/{notebook_id}/export")
+async def export_notebook(
+    notebook_id: uuid.UUID,
+    format: str = Query(..., pattern="^(ipynb|py|pdf)$"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    notebook = _ensure_notebook_access(notebook_id, current_user, db)
+
+    try:
+        notebook_json = load_notebook_json(notebook.workspace_id, notebook.id)
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Notebook content not found."
+        )
+
+    nb_node = nbformat.from_dict(notebook_json)
+
+    if format == "ipynb":
+        payload = json.dumps(notebook_json, ensure_ascii=False, indent=2).encode("utf-8")
+        media_type = "application/x-ipynb+json"
+        extension = "ipynb"
+    elif format == "py":
+        exporter = ScriptExporter()
+        body, _ = exporter.from_notebook_node(nb_node)
+        payload = body.encode("utf-8")
+        media_type = "text/x-python"
+        extension = "py"
+    else:  # pdf
+        exporter = PDFExporter()
+        try:
+            body, _ = exporter.from_notebook_node(nb_node)
+        except Exception as exc:  # pragma: no cover - nbconvert errors depend on system deps
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to export notebook to PDF: {exc}"
+            ) from exc
+        payload = body
+        media_type = "application/pdf"
+        extension = "pdf"
+
+    filename = _safe_filename(notebook.name or "notebook", extension)
+    headers = {
+        "Content-Disposition": f"attachment; filename=\"{filename}\""
+    }
+
+    return StreamingResponse(io.BytesIO(payload), media_type=media_type, headers=headers)
 
 
 @router.put("/{notebook_id}/content", response_model=schemas.NotebookContentResponse)

@@ -133,6 +133,8 @@ export interface NotebookResetResponse {
   session_id?: string;
 }
 
+export type NotebookExportFormat = 'ipynb' | 'py' | 'pdf';
+
 export interface AttachmentDescriptor {
   upload_id: string;
   object_name: string;
